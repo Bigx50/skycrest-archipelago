@@ -706,6 +706,531 @@
       transform: translateY(-1px);
     }
 
+    /* Compact Harbor Errands & Fauna Badge inside Top-Left Card */
+    .errands-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.11);
+    }
+
+    .errands-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .errands-title {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--text-muted);
+    }
+
+    .fauna-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: rgba(100, 255, 168, 0.13);
+      border: 1px solid rgba(100, 255, 168, 0.30);
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #a9ffd0;
+      letter-spacing: 0.02em;
+    }
+
+    .fauna-badge svg {
+      width: 11px;
+      height: 11px;
+      flex-shrink: 0;
+      color: #79f7b5;
+    }
+
+    .errands-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .errand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 8px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+      line-height: 1.25;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .errand-row[data-status="ready"] {
+      background: rgba(255, 214, 102, 0.14);
+      border-color: rgba(255, 214, 102, 0.36);
+    }
+
+    .errand-row[data-status="completed"] {
+      background: rgba(98, 232, 165, 0.10);
+      border-color: rgba(98, 232, 165, 0.24);
+    }
+
+    .errand-row-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .errand-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: rgba(212, 224, 244, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .errand-row[data-status="available"] .errand-dot {
+      background: #ffd37a;
+      box-shadow: 0 0 6px rgba(255, 211, 122, 0.65);
+    }
+
+    .errand-row[data-status="active"] .errand-dot {
+      background: var(--accent);
+      box-shadow: 0 0 7px var(--accent-glow);
+    }
+
+    .errand-row[data-status="ready"] .errand-dot {
+      background: #ffe066;
+      box-shadow: 0 0 9px rgba(255, 224, 102, 0.9);
+    }
+
+    .errand-row[data-status="completed"] .errand-dot {
+      background: #64ffa8;
+      box-shadow: 0 0 7px rgba(100, 255, 168, 0.72);
+    }
+
+    .errand-row-title {
+      color: var(--text-secondary);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .errand-row[data-status="completed"] .errand-row-title {
+      color: rgba(188, 245, 214, 0.84);
+      text-decoration: line-through;
+      text-decoration-color: rgba(100, 255, 168, 0.45);
+    }
+
+    .errand-row-prog {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .errand-row[data-status="active"] .errand-row-prog {
+      color: var(--accent);
+    }
+
+    .errand-row[data-status="ready"] .errand-row-prog {
+      color: #ffe384;
+    }
+
+    .errand-row[data-status="completed"] .errand-row-prog {
+      color: #84ffbc;
+    }
+
+    /* Distinct Weather Button Tints */
+    .hud-btn.weather-btn[data-weather="clear"] {
+      background: rgba(14, 30, 56, 0.52);
+      border-color: rgba(132, 226, 255, 0.28);
+    }
+    .hud-btn.weather-btn[data-weather="clear"] svg {
+      color: #ffe27a;
+    }
+
+    .hud-btn.weather-btn[data-weather="coastal-fog"] {
+      background: rgba(34, 52, 70, 0.58);
+      border-color: rgba(206, 226, 244, 0.36);
+    }
+    .hud-btn.weather-btn[data-weather="coastal-fog"] svg {
+      color: #d6e7f7;
+    }
+
+    .hud-btn.weather-btn[data-weather="rain"] {
+      background: rgba(20, 44, 78, 0.62);
+      border-color: rgba(114, 188, 255, 0.40);
+    }
+    .hud-btn.weather-btn[data-weather="rain"] svg {
+      color: #7cc9ff;
+    }
+
+    .hud-btn.weather-btn[data-weather="thunderstorm"] {
+      background: rgba(30, 32, 68, 0.72);
+      border-color: rgba(176, 162, 255, 0.48);
+      box-shadow: var(--glass-shadow), 0 0 18px rgba(128, 120, 240, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    }
+    .hud-btn.weather-btn[data-weather="thunderstorm"] svg {
+      color: #ffd966;
+    }
+
+    /* Bottom-Center NPC Interaction Prompt Pill */
+    .npc-prompt {
+      position: fixed;
+      bottom: 28px;
+      left: 50%;
+      transform: translate(-50%, 14px) scale(0.96);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 22;
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 18px;
+      border-radius: var(--radius-pill);
+      background: rgba(11, 21, 40, 0.76);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      border: 1px solid rgba(255, 232, 168, 0.42);
+      box-shadow: 0 14px 36px rgba(4, 10, 24, 0.48), 0 0 24px rgba(255, 214, 122, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .npc-prompt.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    .npc-prompt:hover {
+      background: rgba(18, 32, 58, 0.88);
+      border-color: rgba(255, 232, 168, 0.72);
+      transform: translate(-50%, -2px) scale(1.01);
+    }
+
+    .npc-prompt .keycap {
+      background: rgba(255, 219, 132, 0.22);
+      border-color: rgba(255, 224, 148, 0.56);
+      color: #ffebb8;
+    }
+
+    .npc-prompt-sep {
+      color: var(--text-muted);
+    }
+
+    .npc-prompt-role {
+      color: #ffd98e;
+      font-weight: 500;
+    }
+
+    .npc-prompt-alert {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ffe066;
+      box-shadow: 0 0 10px rgba(255, 224, 102, 0.9);
+      display: none;
+    }
+
+    .npc-prompt[data-errand="true"] .npc-prompt-alert {
+      display: inline-block;
+    }
+
+    /* BotW / Ghibli Frosted-Glass NPC Dialogue Panel (Lower-Center) */
+    .dialogue-modal {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translate(-50%, 20px) scale(0.97);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 26;
+      width: min(630px, calc(100vw - 32px));
+      padding: 18px 20px 16px;
+      border-radius: 22px;
+      background: linear-gradient(168deg, rgba(14, 25, 48, 0.86), rgba(9, 17, 34, 0.82));
+      backdrop-filter: blur(22px) saturate(165%);
+      -webkit-backdrop-filter: blur(22px) saturate(165%);
+      border: 1px solid rgba(255, 236, 186, 0.30);
+      box-shadow: 0 24px 60px rgba(3, 8, 20, 0.58), 0 0 32px rgba(86, 236, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: opacity 0.24s ease, transform 0.30s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .dialogue-modal.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    .dlg-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .dlg-speaker {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .dlg-name {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: #fff6e0;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.35);
+    }
+
+    .dlg-role-pill {
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 219, 138, 0.16);
+      border: 1px solid rgba(255, 219, 138, 0.36);
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffe2a6;
+      letter-spacing: 0.02em;
+    }
+
+    .dlg-weather-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      font-size: 11.5px;
+      font-style: italic;
+      color: var(--text-secondary);
+      max-width: 100%;
+    }
+
+    .dlg-weather-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent-glow);
+      flex-shrink: 0;
+    }
+
+    .dlg-content {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .dlg-greeting {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #a9e9ff;
+      letter-spacing: 0.01em;
+    }
+
+    .dlg-body {
+      font-size: 14.5px;
+      line-height: 1.56;
+      color: var(--text-primary);
+    }
+
+    .dlg-hint-box {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 9px 12px;
+      border-radius: 13px;
+      background: rgba(86, 236, 255, 0.10);
+      border: 1px solid rgba(86, 236, 255, 0.28);
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #d6f7ff;
+    }
+
+    .dlg-hint-box.hidden {
+      display: none;
+    }
+
+    .dlg-hint-gem {
+      width: 10px;
+      height: 10px;
+      margin-top: 4px;
+      transform: rotate(45deg);
+      border-radius: 2px;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent-glow);
+      flex-shrink: 0;
+    }
+
+    .dlg-hint-label {
+      font-weight: 700;
+      color: #8cf3ff;
+      margin-right: 4px;
+    }
+
+    .dlg-errand-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 11px 13px;
+      border-radius: 14px;
+      background: rgba(255, 224, 138, 0.09);
+      border: 1px solid rgba(255, 224, 138, 0.28);
+    }
+
+    .dlg-errand-card.hidden {
+      display: none;
+    }
+
+    .dlg-errand-card[data-status="ready"] {
+      background: rgba(100, 255, 168, 0.12);
+      border-color: rgba(100, 255, 168, 0.42);
+    }
+
+    .dlg-errand-card[data-status="completed"] {
+      background: rgba(100, 255, 168, 0.08);
+      border-color: rgba(100, 255, 168, 0.26);
+    }
+
+    .dlg-errand-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .dlg-errand-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .dlg-errand-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #ffebb8;
+    }
+
+    .dlg-errand-badge {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-primary);
+    }
+
+    .dlg-errand-desc {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-secondary);
+    }
+
+    .dlg-errand-progress {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #9beeff;
+    }
+
+    .dlg-errand-btn {
+      pointer-events: auto;
+      flex-shrink: 0;
+      appearance: none;
+      border-radius: 11px;
+      padding: 8px 14px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.36);
+      background: linear-gradient(135deg, #ffd475, #ffab5e);
+      color: #1c1406;
+      box-shadow: 0 6px 18px rgba(255, 198, 92, 0.32);
+      transition: transform 0.14s ease, filter 0.18s ease, opacity 0.18s ease;
+    }
+
+    .dlg-errand-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+
+    .dlg-errand-btn[data-status="ready"] {
+      background: linear-gradient(135deg, #64ffa8, #56ecff);
+      color: #061b18;
+      box-shadow: 0 6px 20px rgba(100, 255, 168, 0.40);
+    }
+
+    .dlg-errand-btn:disabled {
+      cursor: default;
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.18);
+      color: var(--text-secondary);
+      box-shadow: none;
+    }
+
+    .dlg-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.10);
+    }
+
+    .dlg-hint-keys {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .dlg-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dlg-actions .btn-secondary,
+    .dlg-actions .btn-primary {
+      padding: 7px 14px;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
     @media (max-width: 720px) {
       .hud-overlay {
         padding: 12px;
@@ -724,6 +1249,14 @@
       .hud-btn {
         padding: 7px 10px;
         font-size: 12px;
+      }
+      .dialogue-modal {
+        bottom: 14px;
+        padding: 14px 15px;
+      }
+      .dlg-errand-card {
+        flex-direction: column;
+        align-items: stretch;
       }
     }
   </style>
@@ -774,9 +1307,28 @@
         </div>
         <span class="nearest-dist" id="hud-nearest-dist">-- m</span>
       </div>
+
+      <!-- Compact Harbor Errands + Fauna Survey Counter -->
+      <div class="errands-section" id="hud-errands-section" aria-label="Harbor Errands">
+        <div class="errands-header">
+          <span class="errands-title">Harbor Errands</span>
+          <span class="fauna-badge" id="hud-fauna-badge" title="Wildlife species spotted across Skycrest">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 7h.01"/>
+              <path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/>
+              <path d="m20 7 2 .5-2 .5"/>
+              <path d="M10 18v3"/>
+              <path d="M14 17.75V21"/>
+              <path d="M7 18a6 6 0 0 0 3.84-10.61"/>
+            </svg>
+            <span>Fauna: <span id="hud-fauna-count">0</span>/7</span>
+          </span>
+        </div>
+        <div class="errands-list" id="hud-errands-list" role="list" aria-label="Active Harbor Errands"></div>
+      </div>
     </section>
 
-    <!-- Top-Right: Sky Preset, Camera Mode, Audio Mute -->
+    <!-- Top-Right: Sky Preset, Weather Mode, Camera Mode, Audio Mute -->
     <div class="hud-top-right" role="toolbar" aria-label="Explorer Controls">
       <button type="button" class="hud-btn" id="btn-sky-preset" title="Cycle Sky Preset (T)">
         <svg id="icon-sky" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -785,6 +1337,15 @@
         </svg>
         <span id="hud-preset-name">Daylight</span>
         <kbd class="keycap">T</kbd>
+      </button>
+
+      <button type="button" class="hud-btn weather-btn" id="btn-weather" data-weather="clear" title="Cycle Weather Mode (G)">
+        <svg id="icon-weather" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+        <span id="hud-weather-name">Clear</span>
+        <kbd class="keycap">G</kbd>
       </button>
 
       <button type="button" class="hud-btn" id="btn-camera-mode" title="Toggle Camera Mode (C)">
@@ -850,10 +1411,70 @@
         <span class="ctrl-pill"><kbd class="keycap">Shift</kbd> Boost</span>
         <span class="ctrl-pill"><kbd class="keycap">C</kbd> Camera</span>
         <span class="ctrl-pill"><kbd class="keycap">T</kbd> Sky</span>
+        <span class="ctrl-pill"><kbd class="keycap">G</kbd> Weather</span>
+        <span class="ctrl-pill"><kbd class="keycap">E</kbd> Talk</span>
         <span class="ctrl-pill"><kbd class="keycap">R</kbd> Reset</span>
       </div>
     </aside>
   </div>
+
+  <!-- Bottom-Center NPC Interaction Prompt -->
+  <button type="button" class="npc-prompt" id="npc-prompt" data-errand="false" aria-hidden="true">
+    <kbd class="keycap">E</kbd>
+    <span class="npc-prompt-alert" aria-hidden="true"></span>
+    <span>Talk to <strong id="npc-prompt-name">Villager</strong></span>
+    <span class="npc-prompt-sep" aria-hidden="true">·</span>
+    <span class="npc-prompt-role" id="npc-prompt-role">Cresthaven Harbor</span>
+  </button>
+
+  <!-- Lower-Center Frosted-Glass NPC Dialogue Panel -->
+  <section class="dialogue-modal" id="dialogue-modal" role="dialog" aria-modal="false" aria-labelledby="dlg-speaker-name" aria-hidden="true">
+    <div class="dlg-header">
+      <div class="dlg-speaker">
+        <h2 class="dlg-name" id="dlg-speaker-name">Harbor Master Tomas</h2>
+        <span class="dlg-role-pill" id="dlg-speaker-role">Dockmaster</span>
+      </div>
+      <div class="dlg-weather-chip" id="dlg-weather-chip">
+        <span class="dlg-weather-dot" aria-hidden="true"></span>
+        <span id="dlg-weather-remark">Clear skies over Cresthaven.</span>
+      </div>
+    </div>
+
+    <div class="dlg-content">
+      <p class="dlg-greeting" id="dlg-greeting"></p>
+      <p class="dlg-body" id="dlg-body"></p>
+    </div>
+
+    <div class="dlg-hint-box hidden" id="dlg-hint-box">
+      <span class="dlg-hint-gem" aria-hidden="true"></span>
+      <div>
+        <span class="dlg-hint-label">Crystal Hint:</span>
+        <span id="dlg-hint-text"></span>
+      </div>
+    </div>
+
+    <div class="dlg-errand-card hidden" id="dlg-errand-card" data-status="available">
+      <div class="dlg-errand-info">
+        <div class="dlg-errand-top">
+          <span class="dlg-errand-title" id="dlg-errand-title">Errand</span>
+          <span class="dlg-errand-badge" id="dlg-errand-badge">Available</span>
+        </div>
+        <p class="dlg-errand-desc" id="dlg-errand-desc"></p>
+        <span class="dlg-errand-progress" id="dlg-errand-progress"></span>
+      </div>
+      <button type="button" class="dlg-errand-btn" id="btn-dlg-errand" data-status="available">Accept Errand</button>
+    </div>
+
+    <div class="dlg-footer">
+      <span class="dlg-hint-keys">
+        <kbd class="keycap">E</kbd> / <kbd class="keycap">Esc</kbd> Close
+      </span>
+      <div class="dlg-actions">
+        <button type="button" class="btn-secondary" id="btn-dlg-next">Next</button>
+        <button type="button" class="btn-primary" id="btn-dlg-close">Close</button>
+      </div>
+    </div>
+  </section>
 
   <!-- Floating Collection Toast -->
   <div class="crystal-toast" id="crystal-toast" role="status" aria-live="polite">

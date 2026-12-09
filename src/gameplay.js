@@ -87,9 +87,25 @@ function createSparkleTexture() {
   return texture;
 }
 
+// Atmospheric weather toggle motifs (0: Clear, 1: Coastal Fog, 2: Rain, 3: Thunderstorm)
+const WEATHER_CHIME_PROFILES = [
+  { notes: [523.25, 783.99], filterStart: 1200, filterEnd: 1850, noiseGain: 0.022, type: 'sine' },         // Clear: airy sunlit fifth
+  { notes: [392.00, 523.25, 440.00], filterStart: 540, filterEnd: 780, noiseGain: 0.028, type: 'sine' },  // Coastal Fog: soft misty triad
+  { notes: [587.33, 493.88, 392.00], filterStart: 1450, filterEnd: 920, noiseGain: 0.036, type: 'triangle' }, // Rain: descending droplets
+  { notes: [196.00, 293.66, 440.00], filterStart: 320, filterEnd: 680, noiseGain: 0.052, type: 'triangle' },  // Thunderstorm: deep gust + rumble
+];
+
+// Warm marimba/harp pluck pitches for dialogue opening/advancing
+const DIALOGUE_BLIP_NOTES = [440.00, 493.88, 523.25, 587.33];
+
+// Joyful 4-note major triad shimmer for errand completion (C5 -> E5 -> G5 -> C6)
+const ERRAND_COMPLETE_NOTES = [523.25, 659.25, 783.99, 1046.50];
+
 function createAudioSynth() {
   let audioCtx = null;
   let muted = false;
+  let noiseBuffer = null;
+  let dialogueStep = 0;
 
   function ensureContext() {
     if (audioCtx) return audioCtx;
@@ -102,6 +118,26 @@ function createAudioSynth() {
       audioCtx = null;
     }
     return audioCtx;
+  }
+
+  function ensureNoiseBuffer(ctx) {
+    if (noiseBuffer) return noiseBuffer;
+    const sampleRate = ctx.sampleRate || 44100;
+    const length = Math.floor(sampleRate * 0.55);
+    const buffer = ctx.createBuffer(1, length, sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.14) * 1.4));
+    }
+    noiseBuffer = buffer;
+    return noiseBuffer;
   }
 
   function unlockAudio() {
@@ -126,6 +162,7 @@ function createAudioSynth() {
     gainPeak = 0.12,
     type = 'sine',
     detune = 0,
+    attack = 0.016,
   }) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -136,7 +173,7 @@ function createAudioSynth() {
     }
 
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(gainPeak, startTime + 0.016);
+    gain.gain.linearRampToValueAtTime(gainPeak, startTime + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(gain);
@@ -249,6 +286,130 @@ function createAudioSynth() {
     }
   }
 
+  function playWeatherChime(weatherIndex = 0) {
+    const ctx = canPlay();
+    if (!ctx) return;
+    try {
+      const count = WEATHER_CHIME_PROFILES.length;
+      const idx = ((Math.floor(weatherIndex) % count) + count) % count;
+      const profile = WEATHER_CHIME_PROFILES[idx];
+      const now = ctx.currentTime;
+
+      // Subtle atmospheric filtered noise whoosh
+      const buf = ensureNoiseBuffer(ctx);
+      if (buf) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.setValueAtTime(1.6, now);
+        filter.frequency.setValueAtTime(profile.filterStart, now);
+        filter.frequency.exponentialRampToValueAtTime(profile.filterEnd, now + 0.36);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(profile.noiseGain, now + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        src.start(now);
+        src.stop(now + 0.48);
+      }
+
+      // Delicate atmospheric tonal chime tailored to the weather mood
+      profile.notes.forEach((freq, i) => {
+        playTone(ctx, {
+          freq,
+          startTime: now + 0.02 + i * 0.055,
+          duration: 0.62,
+          gainPeak: 0.044,
+          type: profile.type,
+          detune: i % 2 === 0 ? -3 : 3,
+        });
+      });
+    } catch {
+      // Never throw on Web Audio failures
+    }
+  }
+
+  function playDialogueBlip() {
+    const ctx = canPlay();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const baseFreq = DIALOGUE_BLIP_NOTES[dialogueStep % DIALOGUE_BLIP_NOTES.length];
+      dialogueStep = (dialogueStep + 1) % DIALOGUE_BLIP_NOTES.length;
+
+      // Warm wooden marimba fundamental with quick organic decay
+      playTone(ctx, {
+        freq: baseFreq,
+        startTime: now,
+        duration: 0.21,
+        gainPeak: 0.082,
+        type: 'triangle',
+        attack: 0.007,
+      });
+      // Soft wooden overtone knock (near 2x + gentle harp fifth)
+      playTone(ctx, {
+        freq: baseFreq * 1.5,
+        startTime: now + 0.028,
+        duration: 0.24,
+        gainPeak: 0.042,
+        type: 'sine',
+        attack: 0.008,
+      });
+    } catch {
+      // Never throw on Web Audio failures
+    }
+  }
+
+  function playErrandCompleteChime() {
+    const ctx = canPlay();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+
+      // Joyful rising 4-note triad shimmer
+      ERRAND_COMPLETE_NOTES.forEach((freq, i) => {
+        const t = now + i * 0.075;
+        const isLast = i === ERRAND_COMPLETE_NOTES.length - 1;
+        playTone(ctx, {
+          freq,
+          startTime: t,
+          duration: isLast ? 1.18 : 0.72,
+          gainPeak: isLast ? 0.115 : 0.085,
+          type: 'sine',
+          attack: 0.012,
+        });
+        playTone(ctx, {
+          freq: freq * 2,
+          startTime: t + 0.01,
+          duration: isLast ? 0.85 : 0.46,
+          gainPeak: 0.034,
+          type: 'triangle',
+          detune: 4,
+          attack: 0.01,
+        });
+      });
+
+      // High airy sparkle glint at the peak
+      playTone(ctx, {
+        freq: 1318.51, // E6
+        startTime: now + 0.26,
+        duration: 0.9,
+        gainPeak: 0.036,
+        type: 'sine',
+        attack: 0.015,
+      });
+    } catch {
+      // Never throw on Web Audio failures
+    }
+  }
+
   function setMuted(value) {
     muted = Boolean(value);
   }
@@ -264,6 +425,9 @@ function createAudioSynth() {
     playCrystalChime,
     playVictoryFanfare,
     playPresetChime,
+    playWeatherChime,
+    playDialogueBlip,
+    playErrandCompleteChime,
   };
 }
 
@@ -637,6 +801,9 @@ export function createGameplay(scene) {
     setMuted: audio.setMuted,
     isMuted: audio.isMuted,
     playPresetChime: audio.playPresetChime,
+    playWeatherChime: audio.playWeatherChime,
+    playDialogueBlip: audio.playDialogueBlip,
+    playErrandCompleteChime: audio.playErrandCompleteChime,
     reset,
     update,
   };

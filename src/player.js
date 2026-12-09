@@ -3,51 +3,55 @@ import {
   SEA_LEVEL,
   SKY_ISLANDS,
   SPAWN_POINT,
+  TOWN_LAYOUT,
   getTerrainHeight,
   getTerrainNormal,
   getSkyIslandSurfaceAt,
   getSupportSurface,
+  resolveTownCollisions,
+  getZoneNameAt,
 } from './terrain_math.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-// Movement & flight tuning constants
-const GROUND_RUN_SPEED = 14.5;
-const GROUND_SPRINT_SPEED = 22.5;
-const GROUND_ACCEL = 58.0;
-const GROUND_DECEL = 48.0;
-const JUMP_VELOCITY = 13.8;
-const GRAVITY = 30.0;
-const MAX_FALL_SPEED = -34.0;
-const COYOTE_TIME = 0.14;
+// Heavy & snappy arcade movement and flight tuning constants
+const GROUND_RUN_SPEED = 13.6;
+const GROUND_SPRINT_SPEED = 20.5;
+const GROUND_ACCEL = 96.0;
+const GROUND_DECEL = 138.0;
+const GROUND_STOP_SNAP = 0.45;
+const JUMP_VELOCITY = 15.8;
+const GRAVITY = 42.5;
+const MAX_FALL_SPEED = -44.0;
+const COYOTE_TIME = 0.12;
 const STEP_UP_HEIGHT = 2.4;
 
-const GLIDE_BASE_SPEED = 25.5;
-const GLIDE_FAST_SPEED = 31.0;
-const GLIDE_FLARE_SPEED = 18.0;
-const GLIDE_BOOST_SPEED = 38.5;
+const GLIDE_BASE_SPEED = 24.5;
+const GLIDE_FAST_SPEED = 32.5;
+const GLIDE_FLARE_SPEED = 17.0;
+const GLIDE_BOOST_SPEED = 36.5;
 
-const GLIDE_BASE_SINK = -2.4;
-const GLIDE_DIVE_SINK = -4.2;
-const GLIDE_FLARE_SINK = -1.45;
-const GLIDE_BOOST_CLIMB = 14.5;
+const GLIDE_BASE_SINK = -3.8;
+const GLIDE_DIVE_SINK = -6.8;
+const GLIDE_FLARE_SINK = -2.2;
+const GLIDE_BOOST_CLIMB = 11.8;
 
-const GLIDE_TURN_SPEED = 1.9;
+const GLIDE_TURN_SPEED = 2.35;
 const BOOST_MAX = 100.0;
-const BOOST_DRAIN_AIR = 27.0;
+const BOOST_DRAIN_AIR = 24.0;
 const BOOST_DRAIN_GROUND = 12.0;
-const BOOST_REGEN_AIR = 18.0;
-const BOOST_REGEN_GROUND = 45.0;
+const BOOST_REGEN_AIR = 20.0;
+const BOOST_REGEN_GROUND = 48.0;
 
 const WATER_SKIM_HEIGHT = 0.6;
-const WATER_UPDRAFT_VY = 11.5;
+const WATER_UPDRAFT_VY = 13.5;
 
-const SOFT_BOUNDARY_RADIUS = 255.0;
-const HARD_BOUNDARY_RADIUS = 278.0;
+const SOFT_BOUNDARY_RADIUS = 365.0;
+const HARD_BOUNDARY_RADIUS = 395.0;
 
 const CAM_CLEARANCE = 1.8;
 const ORBIT_MIN_DIST = 8.0;
-const ORBIT_MAX_DIST = 42.0;
+const ORBIT_MAX_DIST = 46.0;
 const ORBIT_MIN_PITCH = -0.35;
 const ORBIT_MAX_PITCH = 1.35;
 
@@ -737,6 +741,73 @@ function clampCameraToWorld(camPos, lookTarget, playerY) {
   }
 }
 
+function createLandingDustPool(scene) {
+  const COUNT = 10;
+  const dustGroup = new THREE.Group();
+  dustGroup.name = 'SkycrestLandingDust';
+  const geo = new THREE.IcosahedronGeometry(0.24, 0);
+  const puffs = [];
+
+  for (let i = 0; i < COUNT; i++) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xe6dcc8,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.visible = false;
+    dustGroup.add(mesh);
+    puffs.push({ mesh, mat, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.42 });
+  }
+
+  if (scene) scene.add(dustGroup);
+
+  function emit(x, y, z, strength = 1.0) {
+    const s = clamp(strength, 0.5, 1.5);
+    for (let i = 0; i < COUNT; i++) {
+      const p = puffs[i];
+      const ang = (i / COUNT) * Math.PI * 2 + (i % 2) * 0.22;
+      const spd = (2.4 + (i % 3) * 0.9) * s;
+      p.mesh.position.set(x + Math.cos(ang) * 0.25, y + 0.14, z + Math.sin(ang) * 0.25);
+      p.mesh.scale.setScalar(0.55 * s);
+      p.mesh.visible = true;
+      p.vx = Math.cos(ang) * spd;
+      p.vy = (0.9 + (i % 2) * 0.6) * s;
+      p.vz = Math.sin(ang) * spd;
+      p.maxLife = 0.36 + (i % 3) * 0.06;
+      p.life = p.maxLife;
+      p.mat.opacity = 0.62;
+    }
+  }
+
+  function update(dt) {
+    for (let i = 0; i < COUNT; i++) {
+      const p = puffs[i];
+      if (p.life <= 0) continue;
+      p.life = Math.max(0, p.life - dt);
+      const t = 1 - p.life / p.maxLife;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.vx *= 1 - Math.min(1, dt * 4.5);
+      p.vz *= 1 - Math.min(1, dt * 4.5);
+      p.vy = Math.max(0, p.vy - 2.4 * dt);
+      p.mesh.scale.setScalar(0.6 + t * 1.45);
+      p.mat.opacity = (1 - t) * 0.52;
+      if (p.life <= 0) p.mesh.visible = false;
+    }
+  }
+
+  function dispose() {
+    if (scene && dustGroup.parent === scene) scene.remove(dustGroup);
+    geo.dispose();
+    for (let i = 0; i < COUNT; i++) puffs[i].mat.dispose();
+  }
+
+  return { emit, update, dispose };
+}
+
 export function createPlayerController(scene, camera, domElement) {
   const rig = buildPlayerRig();
   const { group } = rig;
@@ -745,6 +816,7 @@ export function createPlayerController(scene, camera, domElement) {
   }
 
   const trails = createWingtipTrailPool(scene);
+  const landingDust = createLandingDustPool(scene);
 
   // Physics & movement state
   const position = new THREE.Vector3();
@@ -758,6 +830,14 @@ export function createPlayerController(scene, camera, domElement) {
   let coyoteTimer = COYOTE_TIME;
   let airTime = 0;
   let currentIsland = 'Skycrest Main Island';
+  let inputFrozen = false;
+
+  // Heavy arcade weight feedback & exploration milestone state
+  let landingSquash = 0;
+  let cameraLandDip = 0;
+  let maxAltitudeReached = 0;
+  const visitedSkyIslandsSet = new Set();
+  let visitedLighthouse = false;
 
   // Jump / Spacebar state machine
   let spaceHeld = false;
@@ -810,20 +890,34 @@ export function createPlayerController(scene, camera, domElement) {
   // Input key state
   const keysDown = new Set();
 
+  function setInputFrozen(frozen) {
+    inputFrozen = Boolean(frozen);
+    if (inputFrozen) {
+      keysDown.clear();
+      spaceHeld = false;
+      spaceHoldInitiatedJump = false;
+      manualStowLock = false;
+      if (isGrounded) {
+        velocity.x = 0;
+        velocity.z = 0;
+      }
+    }
+  }
+
   function isForwardHeld() {
-    return keysDown.has('KeyW') || keysDown.has('ArrowUp');
+    return !inputFrozen && (keysDown.has('KeyW') || keysDown.has('ArrowUp'));
   }
   function isBackwardHeld() {
-    return keysDown.has('KeyS') || keysDown.has('ArrowDown');
+    return !inputFrozen && (keysDown.has('KeyS') || keysDown.has('ArrowDown'));
   }
   function isLeftHeld() {
-    return keysDown.has('KeyA') || keysDown.has('ArrowLeft');
+    return !inputFrozen && (keysDown.has('KeyA') || keysDown.has('ArrowLeft'));
   }
   function isRightHeld() {
-    return keysDown.has('KeyD') || keysDown.has('ArrowRight');
+    return !inputFrozen && (keysDown.has('KeyD') || keysDown.has('ArrowRight'));
   }
   function isShiftHeld() {
-    return keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
+    return !inputFrozen && (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'));
   }
 
   function deployGlider(fromAutoHold) {
@@ -832,12 +926,12 @@ export function createPlayerController(scene, camera, domElement) {
     isGrounded = false;
     manualStowLock = false;
 
-    // Gentle cushion if falling fast
-    velocity.y = Math.max(velocity.y, fromAutoHold ? -2.4 : -3.2);
+    // Crisp glider catch with realistic downward weight
+    velocity.y = Math.max(velocity.y, fromAutoHold ? -3.4 : -4.2);
 
     // Ensure healthy forward glide momentum in facing direction
     const horizSpeed = Math.hypot(velocity.x, velocity.z);
-    const minDeploySpeed = 19.0;
+    const minDeploySpeed = 19.5;
     if (horizSpeed < minDeploySpeed) {
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
@@ -847,6 +941,7 @@ export function createPlayerController(scene, camera, domElement) {
   }
 
   function handleSpacePress() {
+    if (inputFrozen) return;
     spaceHeld = true;
 
     if (isGrounded || coyoteTimer > 0) {
@@ -931,16 +1026,18 @@ export function createPlayerController(scene, camera, domElement) {
   }
 
   function resetPosition() {
-    const sx = SPAWN_POINT ? SPAWN_POINT.x : 0;
-    const sz = SPAWN_POINT ? SPAWN_POINT.z : 48;
+    const sx = SPAWN_POINT ? SPAWN_POINT.x : 16;
+    const sz = SPAWN_POINT ? SPAWN_POINT.z : 88;
     const terrainY = getTerrainHeight(sx, sz);
     const sy = SPAWN_POINT ? Math.max(SPAWN_POINT.y, terrainY) : Math.max(terrainY, SEA_LEVEL + 1);
 
     position.set(sx, sy, sz);
     velocity.set(0, 0, 0);
 
-    // Face toward the center of the archipelago (local -Z forward)
-    yaw = Math.hypot(sx, sz) > 0.5 ? Math.atan2(sx, sz) : 0;
+    // Face down the overlook road toward Cresthaven Harbor, pier, lighthouse & sea
+    const lookDx = (TOWN_LAYOUT ? TOWN_LAYOUT.center.x : 0) - sx;
+    const lookDz = (TOWN_LAYOUT ? TOWN_LAYOUT.center.z : 0) - sz;
+    yaw = Math.hypot(lookDx, lookDz) > 0.5 ? Math.atan2(-lookDx, -lookDz) : 0;
 
     isGrounded = true;
     isGliding = false;
@@ -949,22 +1046,30 @@ export function createPlayerController(scene, camera, domElement) {
     boostExhausted = false;
     coyoteTimer = COYOTE_TIME;
     airTime = 0;
+    landingSquash = 0;
+    cameraLandDip = 0;
     spaceHoldInitiatedJump = false;
     manualStowLock = false;
 
     const support = getSupportSurface(position.x, position.z, position.y, STEP_UP_HEIGHT);
-    if (support.type === 'sky' && support.island) {
+    if (support.type === 'sky' || support.type === 'pier' || support.type === 'terrain') {
       position.y = support.height;
-      currentIsland = support.island.name;
-    } else if (support.type === 'terrain') {
-      position.y = support.height;
-      currentIsland = 'Skycrest Main Island';
+      currentIsland = getZoneNameAt(
+        position.x,
+        position.z,
+        position.y,
+        true,
+        support.type,
+        support.island
+      );
     } else {
       position.y = Math.max(sy, SEA_LEVEL + 1.5);
       isGrounded = false;
       isGliding = true;
       currentIsland = 'Open Skies';
     }
+
+    maxAltitudeReached = Math.max(maxAltitudeReached, position.y - SEA_LEVEL);
 
     deployAmount = isGliding ? 1 : 0;
     bankAngle = 0;
@@ -1117,7 +1222,16 @@ export function createPlayerController(scene, camera, domElement) {
   // =========================================================================
   // Physics Substep
   // =========================================================================
-  function stepPhysics(dt) {
+  function triggerLandingImpact(impactVy) {
+    const impact = clamp((-impactVy - 5.5) / 22.0, 0, 1);
+    if (impact > 0.05) {
+      landingSquash = Math.max(landingSquash, 0.24 + impact * 0.42);
+      cameraLandDip = Math.max(cameraLandDip, 0.14 + impact * 0.24);
+      landingDust.emit(position.x, position.y, position.z, 0.7 + impact * 0.8);
+    }
+  }
+
+  function stepPhysics(dt, externalWind) {
     const forwardIn = (isForwardHeld() ? 1 : 0) - (isBackwardHeld() ? 1 : 0);
     const strafeIn = (isRightHeld() ? 1 : 0) - (isLeftHeld() ? 1 : 0);
     const shiftHeld = isShiftHeld();
@@ -1145,10 +1259,11 @@ export function createPlayerController(scene, camera, domElement) {
     }
 
     const prevY = position.y;
+    const prevVy = velocity.y;
     isBoosting = false;
 
     if (isGrounded) {
-      // Camera-relative horizontal movement on the ground
+      // Camera-relative horizontal movement on the ground (crisp, planted, zero icy slide)
       if (camera) {
         camera.getWorldDirection(scratchCamDir);
         scratchCamDir.y = 0;
@@ -1184,36 +1299,64 @@ export function createPlayerController(scene, camera, domElement) {
         boostEnergy = Math.min(BOOST_MAX, boostEnergy + BOOST_REGEN_GROUND * dt);
       }
 
-      const targetSpeed = canSprint ? GROUND_SPRINT_SPEED : GROUND_RUN_SPEED;
+      // Subtle uphill weight resistance so slopes feel tangible without sluggishness
+      let slopeFactor = 1.0;
+      if (hasMoveInput) {
+        const n = getTerrainNormal(position.x, position.z, 0.7);
+        const uphill = -(n.x * scratchMoveDir.x + n.z * scratchMoveDir.z);
+        if (uphill > 0.05) {
+          slopeFactor = clamp(1.0 - uphill * 0.28, 0.76, 1.0);
+        }
+      }
+
+      const targetSpeed = (canSprint ? GROUND_SPRINT_SPEED : GROUND_RUN_SPEED) * slopeFactor;
       const targetVx = hasMoveInput ? scratchMoveDir.x * targetSpeed : 0;
       const targetVz = hasMoveInput ? scratchMoveDir.z * targetSpeed : 0;
 
-      const rate = hasMoveInput ? GROUND_ACCEL : GROUND_DECEL;
-      const dvx = targetVx - velocity.x;
-      const dvz = targetVz - velocity.z;
-      const dvLen = Math.hypot(dvx, dvz);
-      const maxDelta = rate * dt;
-
-      if (dvLen <= maxDelta) {
-        velocity.x = targetVx;
-        velocity.z = targetVz;
-      } else if (dvLen > 1e-5) {
-        velocity.x += (dvx / dvLen) * maxDelta;
-        velocity.z += (dvz / dvLen) * maxDelta;
+      if (!hasMoveInput) {
+        // Ultra-crisp heavy brake with instant zero-drift snap
+        const horizSpd = Math.hypot(velocity.x, velocity.z);
+        const brakeDelta = GROUND_DECEL * dt;
+        if (horizSpd <= Math.max(brakeDelta, GROUND_STOP_SNAP)) {
+          velocity.x = 0;
+          velocity.z = 0;
+        } else {
+          const nextSpd = horizSpd - brakeDelta;
+          const ratio = nextSpd / horizSpd;
+          velocity.x *= ratio;
+          velocity.z *= ratio;
+        }
+      } else {
+        // Crisp directional traction (instant redirect with punchy acceleration)
+        const dvx = targetVx - velocity.x;
+        const dvz = targetVz - velocity.z;
+        const dvLen = Math.hypot(dvx, dvz);
+        const maxDelta = GROUND_ACCEL * dt;
+        if (dvLen <= maxDelta) {
+          velocity.x = targetVx;
+          velocity.z = targetVz;
+        } else if (dvLen > 1e-5) {
+          velocity.x += (dvx / dvLen) * maxDelta;
+          velocity.z += (dvz / dvLen) * maxDelta;
+        }
       }
 
-      // Smoothly rotate explorer toward horizontal velocity
+      // Snappy facing turn toward input direction
       const horizSpeed = Math.hypot(velocity.x, velocity.z);
-      if (horizSpeed > 0.45) {
+      if (horizSpeed > 0.35) {
         const targetYaw = Math.atan2(-velocity.x, -velocity.z);
-        yaw = dampAngle(yaw, targetYaw, 12.0, dt);
+        yaw = dampAngle(yaw, targetYaw, 18.0, dt);
       }
 
-      smoothTurnInput = damp(smoothTurnInput, 0, 8.0, dt);
+      smoothTurnInput = damp(smoothTurnInput, 0, 14.0, dt);
     } else if (isGliding) {
-      // Responsive glider steering: A/D or Left/Right yaws, W/S adjusts speed & sink flare
+      // Firm, damped glider steering — stops rotating immediately when turn keys release
       const turnInput = (isLeftHeld() ? 1 : 0) - (isRightHeld() ? 1 : 0);
-      smoothTurnInput = damp(smoothTurnInput, turnInput, 9.5, dt);
+      const turnDamp = turnInput !== 0 ? 14.5 : 22.0;
+      smoothTurnInput = damp(smoothTurnInput, turnInput, turnDamp, dt);
+      if (turnInput === 0 && Math.abs(smoothTurnInput) < 0.025) {
+        smoothTurnInput = 0;
+      }
       yaw = wrapAngle(yaw + smoothTurnInput * GLIDE_TURN_SPEED * dt);
 
       const canAirBoost = shiftHeld && !boostExhausted && boostEnergy > 0.5;
@@ -1232,18 +1375,17 @@ export function createPlayerController(scene, camera, domElement) {
 
       if (canAirBoost) {
         targetForwardSpeed = GLIDE_BOOST_SPEED;
-        // Strong upward climb lift so players effortlessly soar to y = 28..62 sky islands
         targetVy = forwardIn > 0 ? GLIDE_BOOST_CLIMB * 0.72 : GLIDE_BOOST_CLIMB;
         if (forwardIn < 0) {
-          targetVy = GLIDE_BOOST_CLIMB + 1.5;
+          targetVy = GLIDE_BOOST_CLIMB + 1.4;
           targetForwardSpeed = GLIDE_BOOST_SPEED * 0.86;
         }
       } else if (forwardIn > 0) {
-        // Pitch forward for extra forward speed
+        // Weighted dive for crisp speed gain
         targetForwardSpeed = GLIDE_FAST_SPEED;
         targetVy = GLIDE_DIVE_SINK;
       } else if (forwardIn < 0) {
-        // Flare back to slow down and minimize sink for precision sky-island landings
+        // Controlled flare for pinpoint harbor / sky-island landings
         targetForwardSpeed = GLIDE_FLARE_SPEED;
         targetVy = GLIDE_FLARE_SINK;
       }
@@ -1251,14 +1393,19 @@ export function createPlayerController(scene, camera, domElement) {
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
 
-      const targetVx = fx * targetForwardSpeed;
-      const targetVz = fz * targetForwardSpeed;
+      // Subtle atmospheric weather wind & turbulence nudge (never fights control harshly)
+      const windX = externalWind && Number.isFinite(externalWind.x) ? externalWind.x * 0.34 : 0;
+      const windY = externalWind && Number.isFinite(externalWind.y) ? externalWind.y * 0.28 : 0;
+      const windZ = externalWind && Number.isFinite(externalWind.z) ? externalWind.z * 0.34 : 0;
 
-      velocity.x = damp(velocity.x, targetVx, canAirBoost ? 6.5 : 4.8, dt);
-      velocity.z = damp(velocity.z, targetVz, canAirBoost ? 6.5 : 4.8, dt);
-      velocity.y = damp(velocity.y, targetVy, canAirBoost ? 7.2 : 5.2, dt);
+      const targetVx = fx * targetForwardSpeed + windX;
+      const targetVz = fz * targetForwardSpeed + windZ;
+
+      velocity.x = damp(velocity.x, targetVx, canAirBoost ? 7.8 : 6.4, dt);
+      velocity.z = damp(velocity.z, targetVz, canAirBoost ? 7.8 : 6.4, dt);
+      velocity.y = damp(velocity.y, targetVy + windY, canAirBoost ? 7.5 : 5.8, dt);
     } else {
-      // Airborne freefall / jump (glider stowed)
+      // Weighty airborne jump / freefall arc (glider stowed)
       boostEnergy = Math.min(BOOST_MAX, boostEnergy + BOOST_REGEN_AIR * 0.65 * dt);
 
       if (camera) {
@@ -1282,18 +1429,18 @@ export function createPlayerController(scene, camera, domElement) {
       const moveLen = scratchMoveDir.length();
       if (moveLen > 0.01) {
         scratchMoveDir.divideScalar(moveLen);
-        const airTargetSpeed = shiftHeld ? 18.0 : 14.0;
-        velocity.x = damp(velocity.x, scratchMoveDir.x * airTargetSpeed, 3.2, dt);
-        velocity.z = damp(velocity.z, scratchMoveDir.z * airTargetSpeed, 3.2, dt);
+        const airTargetSpeed = shiftHeld ? 16.5 : 13.0;
+        velocity.x = damp(velocity.x, scratchMoveDir.x * airTargetSpeed, 4.2, dt);
+        velocity.z = damp(velocity.z, scratchMoveDir.z * airTargetSpeed, 4.2, dt);
         const targetYaw = Math.atan2(-scratchMoveDir.x, -scratchMoveDir.z);
-        yaw = dampAngle(yaw, targetYaw, 6.5, dt);
+        yaw = dampAngle(yaw, targetYaw, 8.0, dt);
       }
 
       velocity.y = Math.max(MAX_FALL_SPEED, velocity.y - GRAVITY * dt);
-      smoothTurnInput = damp(smoothTurnInput, 0, 6.0, dt);
+      smoothTurnInput = damp(smoothTurnInput, 0, 10.0, dt);
     }
 
-    // Soft radial archipelago boundary (~270 units from origin)
+    // Soft radial archipelago boundary (~365..395u for expanded 220u island)
     const radialDist = Math.hypot(position.x, position.z);
     if (radialDist > SOFT_BOUNDARY_RADIUS) {
       const excess = radialDist - SOFT_BOUNDARY_RADIUS;
@@ -1304,7 +1451,6 @@ export function createPlayerController(scene, camera, domElement) {
       velocity.x += inX * (18.0 * pushStrength) * dt;
       velocity.z += inZ * (18.0 * pushStrength) * dt;
 
-      // Gently steer heading back toward the archipelago
       const inwardYaw = Math.atan2(-inX, -inZ);
       yaw = dampAngle(yaw, inwardYaw, 1.8 * pushStrength, dt);
     }
@@ -1314,6 +1460,24 @@ export function createPlayerController(scene, camera, domElement) {
     position.y += velocity.y * dt;
     position.z += velocity.z * dt;
 
+    // Solid building & lighthouse wall collisions in Cresthaven Harbor
+    const lh = TOWN_LAYOUT ? TOWN_LAYOUT.lighthouse : null;
+    const lhMaxY = lh ? (lh.baseY || 9) + lh.height + 2 : 34;
+    if (position.y < lhMaxY) {
+      const nearLighthouse = lh && Math.hypot(position.x - lh.x, position.z - lh.z) < lh.radius + 3;
+      if (nearLighthouse || position.y < 14.5) {
+        const col = resolveTownCollisions(position.x, position.z, 0.72);
+        if (col.collided) {
+          position.x = col.x;
+          position.z = col.z;
+          if (isGrounded) {
+            velocity.x *= 0.65;
+            velocity.z *= 0.65;
+          }
+        }
+      }
+    }
+
     // Hard safety cap on radial distance
     const postRadial = Math.hypot(position.x, position.z);
     if (postRadial > HARD_BOUNDARY_RADIUS) {
@@ -1322,7 +1486,7 @@ export function createPlayerController(scene, camera, domElement) {
       position.z *= scale;
     }
 
-    // Gentle sky-island underside body deflection (prevents clipping inside tapered rock underside)
+    // Gentle sky-island underside body deflection
     if (!isGrounded) {
       for (let i = 0; i < SKY_ISLANDS.length; i++) {
         const isl = SKY_ISLANDS[i];
@@ -1337,7 +1501,6 @@ export function createPlayerController(scene, camera, domElement) {
             const nz = dist > 0.001 ? dz / dist : 0;
             position.x = isl.x + nx * bodyRadius;
             position.z = isl.z + nz * bodyRadius;
-            // Push velocity outward along rim so player glides smoothly up and around
             const outwardDot = velocity.x * nx + velocity.z * nz;
             if (outwardDot < 6.0) {
               velocity.x += nx * (6.0 - outwardDot);
@@ -1348,13 +1511,14 @@ export function createPlayerController(scene, camera, domElement) {
       }
     }
 
-    // Surface support resolution (main terrain, 4 sky islands, and ocean safety)
+    // Surface support resolution (4 sky islands, Cresthaven Pier, main terrain, ocean)
     const queryY = Math.max(prevY, position.y);
     const support = getSupportSurface(position.x, position.z, queryY, STEP_UP_HEIGHT);
+    const isSolidSupport =
+      support.type === 'sky' || support.type === 'pier' || support.type === 'terrain';
 
     if (isGrounded) {
-      if (support.type === 'water') {
-        // Stepped off beach into ocean -> updraft launch into glide
+      if (!isSolidSupport) {
         isGrounded = false;
         coyoteTimer = 0;
       } else {
@@ -1364,30 +1528,19 @@ export function createPlayerController(scene, camera, domElement) {
           velocity.y = 0;
           isGrounded = true;
           isGliding = false;
-          currentIsland =
-            support.type === 'sky' && support.island
-              ? support.island.name
-              : 'Skycrest Main Island';
         } else if (heightDelta < -1.25) {
-          // Walked off a sky island cliff or steep drop
           isGrounded = false;
           coyoteTimer = COYOTE_TIME;
-          currentIsland = 'Open Skies';
         } else {
           position.y = support.height;
           velocity.y = 0;
-          currentIsland =
-            support.type === 'sky' && support.island
-              ? support.island.name
-              : 'Skycrest Main Island';
         }
       }
     } else {
-      // Airborne landing check on sky islands or main terrain
-      if (support.type === 'sky' || support.type === 'terrain') {
+      if (isSolidSupport) {
         const landedOnSurface =
           velocity.y <= 0 &&
-          position.y <= support.height + 0.14 &&
+          position.y <= support.height + 0.16 &&
           prevY >= support.height - STEP_UP_HEIGHT;
 
         if (landedOnSurface) {
@@ -1397,38 +1550,33 @@ export function createPlayerController(scene, camera, domElement) {
           isGliding = false;
           coyoteTimer = COYOTE_TIME;
           airTime = 0;
-          currentIsland =
-            support.type === 'sky' && support.island
-              ? support.island.name
-              : 'Skycrest Main Island';
+          triggerLandingImpact(prevVy);
         } else if (support.type === 'terrain' && position.y < support.height) {
-          // Never clip beneath main terrain even while moving upward near steep slopes
           position.y = support.height;
           if (velocity.y < 0) velocity.y = 0;
           if (velocity.y <= 0.5) {
             isGrounded = true;
             isGliding = false;
-            currentIsland = 'Skycrest Main Island';
+            triggerLandingImpact(prevVy);
           }
-        } else {
-          currentIsland = 'Open Skies';
         }
-      } else {
-        currentIsland = 'Open Skies';
       }
     }
 
-    // Water skimming & wind updraft safety (never sink or get stuck in the ocean)
-    const isOverWater = support.type === 'water' || (!isGrounded && getTerrainHeight(position.x, position.z) < SEA_LEVEL && support.type !== 'sky');
+    // Water skimming & wind updraft safety (skip if standing on Cresthaven Pier!)
+    const isOverWater =
+      support.type === 'water' ||
+      (!isGrounded &&
+        getTerrainHeight(position.x, position.z) < SEA_LEVEL &&
+        support.type !== 'sky' &&
+        support.type !== 'pier');
     if (isOverWater && position.y <= SEA_LEVEL + WATER_SKIM_HEIGHT) {
       position.y = SEA_LEVEL + WATER_SKIM_HEIGHT;
       velocity.y = Math.max(velocity.y, WATER_UPDRAFT_VY);
       isGrounded = false;
       isGliding = true;
       manualStowLock = false;
-      currentIsland = 'Open Skies';
 
-      // Ensure healthy forward glide speed & emergency boost top-up
       const horizSpeed = Math.hypot(velocity.x, velocity.z);
       if (horizSpeed < 20.0) {
         const fx = -Math.sin(yaw);
@@ -1440,9 +1588,32 @@ export function createPlayerController(scene, camera, domElement) {
       boostExhausted = false;
     }
 
-    // Safety floor above ocean even if terrain somehow dipped slightly below sea level
     if (position.y < SEA_LEVEL + WATER_SKIM_HEIGHT && support.type === 'water') {
       position.y = SEA_LEVEL + WATER_SKIM_HEIGHT;
+    }
+
+    // Resolve live zone name & exploration milestones
+    currentIsland = getZoneNameAt(
+      position.x,
+      position.z,
+      position.y,
+      isGrounded,
+      support.type,
+      support.island
+    );
+
+    const alt = position.y - SEA_LEVEL;
+    if (alt > maxAltitudeReached) {
+      maxAltitudeReached = alt;
+    }
+    if (isGrounded && support.type === 'sky' && support.island) {
+      visitedSkyIslandsSet.add(support.island.id);
+    }
+    if (lh && !visitedLighthouse) {
+      const distLh = Math.hypot(position.x - lh.x, position.z - lh.z);
+      if (distLh <= 22.0) {
+        visitedLighthouse = true;
+      }
     }
   }
 
@@ -1498,13 +1669,18 @@ export function createPlayerController(scene, camera, domElement) {
       targetBank = 0;
     }
 
-    bankAngle = damp(bankAngle, targetBank, 8.5, dt);
-    pitchAngle = damp(pitchAngle, targetPitch, 8.5, dt);
+    bankAngle = damp(bankAngle, targetBank, 11.5, dt);
+    pitchAngle = damp(pitchAngle, targetPitch, 11.5, dt);
+    landingSquash = damp(landingSquash, 0, 12.5, dt);
+    if (landingSquash < 0.004) landingSquash = 0;
 
-    // Apply transform to root & visual container
+    // Apply transform to root & visual container (with subtle squash-and-stretch on firm landings)
     group.position.copy(position);
     group.rotation.set(0, yaw, 0);
 
+    const squashY = 1 - landingSquash * 0.24;
+    const squashXZ = 1 + landingSquash * 0.14;
+    rig.visualRoot.scale.set(squashXZ, squashY, squashXZ);
     rig.visualRoot.rotation.order = 'YXZ';
     rig.visualRoot.rotation.x = lerp(groundSlopePitch + pitchAngle, pitchAngle, deployAmount);
     rig.visualRoot.rotation.z = lerp(groundSlopeRoll, bankAngle, deployAmount);
@@ -1680,6 +1856,11 @@ export function createPlayerController(scene, camera, domElement) {
       currentLookTarget.z = damp(currentLookTarget.z, desiredLookTarget.z, 14.0, dt);
     }
 
+    // Subtle weighted landing camera settle dip
+    cameraLandDip = damp(cameraLandDip, 0, 10.5, dt);
+    if (cameraLandDip < 0.003) cameraLandDip = 0;
+    currentCamPos.y -= cameraLandDip;
+
     // STRICT final terrain, ocean, and sky-island clamping in BOTH modes
     clampCameraToWorld(currentCamPos, currentLookTarget, position.y);
 
@@ -1703,21 +1884,22 @@ export function createPlayerController(scene, camera, domElement) {
   // Initialize cleanly at SPAWN_POINT
   resetPosition();
 
-  function update(dt, elapsedTime) {
+  function update(dt, elapsedTime, externalWind = null) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
     internalTime += safeDt;
     const t = Number.isFinite(elapsedTime) ? elapsedTime : internalTime;
 
     if (safeDt > 0) {
-      // Substep larger frames for rock-solid sky-island landing detection
+      // Substep larger frames for rock-solid sky-island & pier landing detection
       const steps = safeDt > 0.025 ? 2 : 1;
       const subDt = safeDt / steps;
       for (let i = 0; i < steps; i++) {
-        stepPhysics(subDt);
+        stepPhysics(subDt, externalWind);
       }
     }
 
     updateVisuals(safeDt, t);
+    landingDust.update(safeDt);
     updateCamera(safeDt);
   }
 
@@ -1733,6 +1915,10 @@ export function createPlayerController(scene, camera, domElement) {
       boostEnergy,
       cameraMode,
       currentIsland,
+      isLandingImpact: landingSquash > 0.08,
+      maxAltitudeReached,
+      visitedSkyIslands: Array.from(visitedSkyIslandsSet),
+      visitedLighthouse,
     };
   }
 
@@ -1753,6 +1939,7 @@ export function createPlayerController(scene, camera, domElement) {
 
     keysDown.clear();
     trails.dispose();
+    landingDust.dispose();
 
     if (scene && group.parent === scene) {
       scene.remove(group);
@@ -1771,6 +1958,7 @@ export function createPlayerController(scene, camera, domElement) {
     getState,
     setCameraMode,
     toggleCameraMode,
+    setInputFrozen,
     resetPosition,
     update,
     dispose,

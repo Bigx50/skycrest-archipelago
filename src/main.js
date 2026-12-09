@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { createWorld } from './world.js';
+import { createWeatherSystem } from './weather.js';
+import { createTownAndNPCs } from './town.js';
+import { createWildlifeSystem } from './wildlife.js';
 import { createPlayerController } from './player.js';
 import { createGameplay } from './gameplay.js';
 
@@ -10,6 +13,24 @@ const SKY_ICON_PATHS = {
     '<path d="M12 10V4"/><path d="M5.22 10.22l1.42 1.42"/><path d="M18.78 10.22l-1.42 1.42"/><path d="M2 18h20"/><path d="M6 18a6 6 0 0 1 12 0"/><path d="M5 22h14"/>',
   starlight:
     '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/><path d="M19 3v4M17 5h4"/>',
+};
+
+const WEATHER_ICON_PATHS = {
+  clear:
+    '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  'coastal-fog':
+    '<path d="M4 14.5a4.5 4.5 0 0 1 .9-8.9A5.5 5.5 0 0 1 15.8 7a3.5 3.5 0 0 1 .7 6.9"/><path d="M3 18h14"/><path d="M6 21h14"/>',
+  rain:
+    '<path d="M4 14.5a4.5 4.5 0 0 1 .9-8.9A5.5 5.5 0 0 1 15.8 7a3.5 3.5 0 0 1 1.2 6.8H4z"/><path d="M8 17l-1 4"/><path d="M12 17l-1 4"/><path d="M16 17l-1 4"/>',
+  thunderstorm:
+    '<path d="M4 14.5a4.5 4.5 0 0 1 .9-8.9A5.5 5.5 0 0 1 15.8 7a3.5 3.5 0 0 1 1.2 6.8H4z"/><polyline points="13 13 9 18 13 18 10 23"/>',
+};
+
+const ERRAND_STATUS_LABELS = {
+  available: 'Available',
+  active: 'In Progress',
+  ready: 'Ready!',
+  completed: 'Completed',
 };
 
 function isEditableTarget(target) {
@@ -26,6 +47,16 @@ function formatCameraLabel(mode) {
   return mode === 'orbit' ? 'Orbit' : 'Follow';
 }
 
+function formatCompactErrandStatus(errand) {
+  if (!errand) return '';
+  if (errand.status === 'completed') return 'Done';
+  if (errand.status === 'ready') return 'Turn In!';
+  if (errand.status === 'available') return 'New';
+  // Active: prefer concise numeric progress like "2/3" if present
+  const match = typeof errand.progressText === 'string' ? errand.progressText.match(/\d+\s*\/\s*\d+/) : null;
+  return match ? match[0].replace(/\s+/g, '') : 'Active';
+}
+
 function init() {
   const canvas = document.getElementById('viewport');
   const renderer = new THREE.WebGLRenderer({
@@ -33,7 +64,7 @@ function init() {
     antialias: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -46,11 +77,14 @@ function init() {
     62,
     window.innerWidth / Math.max(1, window.innerHeight),
     0.2,
-    1600
+    2200
   );
 
-  // Instantiate world, player physics/camera, and crystal gameplay
+  // Instantiate all v2 archipelago systems
   const world = createWorld(scene, renderer);
+  const weather = createWeatherSystem(scene, world, renderer);
+  const town = createTownAndNPCs(scene);
+  const wildlife = createWildlifeSystem(scene);
   const player = createPlayerController(scene, camera, renderer.domElement);
   const gameplay = createGameplay(scene);
 
@@ -62,9 +96,16 @@ function init() {
   const elNearestDist = document.getElementById('hud-nearest-dist');
   const elCompassArrow = document.getElementById('hud-compass-arrow');
 
+  const elErrandsList = document.getElementById('hud-errands-list');
+  const elFaunaCount = document.getElementById('hud-fauna-count');
+
   const btnSkyPreset = document.getElementById('btn-sky-preset');
   const elPresetName = document.getElementById('hud-preset-name');
   const elSkyIcon = document.getElementById('icon-sky');
+
+  const btnWeather = document.getElementById('btn-weather');
+  const elWeatherName = document.getElementById('hud-weather-name');
+  const elWeatherIcon = document.getElementById('icon-weather');
 
   const btnCameraMode = document.getElementById('btn-camera-mode');
   const elCameraMode = document.getElementById('hud-camera-mode');
@@ -81,6 +122,28 @@ function init() {
 
   const elControlsCard = document.getElementById('hud-controls');
   const btnControlsToggle = document.getElementById('btn-controls-toggle');
+
+  const btnNpcPrompt = document.getElementById('npc-prompt');
+  const elNpcPromptName = document.getElementById('npc-prompt-name');
+  const elNpcPromptRole = document.getElementById('npc-prompt-role');
+
+  const elDialogueModal = document.getElementById('dialogue-modal');
+  const elDlgSpeakerName = document.getElementById('dlg-speaker-name');
+  const elDlgSpeakerRole = document.getElementById('dlg-speaker-role');
+  const elDlgWeatherChip = document.getElementById('dlg-weather-chip');
+  const elDlgWeatherRemark = document.getElementById('dlg-weather-remark');
+  const elDlgGreeting = document.getElementById('dlg-greeting');
+  const elDlgBody = document.getElementById('dlg-body');
+  const elDlgHintBox = document.getElementById('dlg-hint-box');
+  const elDlgHintText = document.getElementById('dlg-hint-text');
+  const elDlgErrandCard = document.getElementById('dlg-errand-card');
+  const elDlgErrandTitle = document.getElementById('dlg-errand-title');
+  const elDlgErrandBadge = document.getElementById('dlg-errand-badge');
+  const elDlgErrandDesc = document.getElementById('dlg-errand-desc');
+  const elDlgErrandProgress = document.getElementById('dlg-errand-progress');
+  const btnDlgErrand = document.getElementById('btn-dlg-errand');
+  const btnDlgNext = document.getElementById('btn-dlg-next');
+  const btnDlgClose = document.getElementById('btn-dlg-close');
 
   const elToast = document.getElementById('crystal-toast');
   const elToastText = document.getElementById('crystal-toast-text');
@@ -103,9 +166,35 @@ function init() {
     pipElements.push({ id: c.id, el: pip });
   });
 
-  // UI Sync Helpers
+  // UI & Dialogue State
   let toastTimeout = null;
   let victoryShown = false;
+  let activeDialogueNpcId = null;
+  let currentNearbyNpc = null;
+  let lastErrandsSig = '';
+  let lastFaunaCount = -1;
+  let lastNearbyKey = '';
+
+  function unlockAllAudio() {
+    gameplay.unlockAudio();
+    if (typeof weather.unlockAudio === 'function') {
+      weather.unlockAudio();
+    }
+  }
+
+  function buildContext(pStateOverride = null, wildlifeOverride = null) {
+    const pState = pStateOverride || player.getState();
+    const wPreset = weather.getCurrentWeather();
+    const skyPreset = world.getCurrentPreset();
+    const wildlifeSummary = wildlifeOverride || wildlife.getSummary(pState.position);
+    return {
+      weatherId: wPreset?.id ?? 'clear',
+      skyPresetId: skyPreset?.id ?? 'daylight',
+      crystals: gameplay.getCrystals(),
+      playerStats: pState,
+      wildlifeSummary,
+    };
+  }
 
   function syncSkyUI(preset) {
     if (!preset) return;
@@ -114,6 +203,21 @@ function init() {
     elPresetName.textContent = preset.name || 'Daylight';
     if (elSkyIcon && SKY_ICON_PATHS[presetId]) {
       elSkyIcon.innerHTML = SKY_ICON_PATHS[presetId];
+    }
+  }
+
+  function syncWeatherUI(wPreset) {
+    if (!wPreset) return;
+    const weatherId = wPreset.id || 'clear';
+    document.body.dataset.weather = weatherId;
+    if (btnWeather) {
+      btnWeather.dataset.weather = weatherId;
+    }
+    if (elWeatherName) {
+      elWeatherName.textContent = wPreset.name || 'Clear';
+    }
+    if (elWeatherIcon && WEATHER_ICON_PATHS[weatherId]) {
+      elWeatherIcon.innerHTML = WEATHER_ICON_PATHS[weatherId];
     }
   }
 
@@ -138,11 +242,83 @@ function init() {
     }
   }
 
-  function showCollectionToast(crystal, collectedCount) {
-    const hex = toHexColor(crystal.color ?? 0x56ecff);
-    elToast.style.setProperty('--toast-color', hex);
-    elToast.style.setProperty('--toast-glow', `${hex}88`);
-    elToastText.textContent = `Collected: ${crystal.name} (${collectedCount}/${gameplay.totalCount})`;
+  function syncErrandsUI(errands) {
+    if (!elErrandsList || !Array.isArray(errands)) return;
+    let sig = '';
+    for (let i = 0; i < errands.length; i++) {
+      const e = errands[i];
+      sig += `${e.id}:${e.status}:${e.progressText || ''}|`;
+    }
+    if (sig === lastErrandsSig) return;
+    lastErrandsSig = sig;
+
+    elErrandsList.innerHTML = '';
+    for (let i = 0; i < errands.length; i++) {
+      const e = errands[i];
+      const row = document.createElement('div');
+      row.className = 'errand-row';
+      row.setAttribute('role', 'listitem');
+      row.dataset.status = e.status || 'available';
+      row.title = `${e.title} (${e.npcName}): ${e.progressText || ERRAND_STATUS_LABELS[e.status] || ''}`;
+
+      const left = document.createElement('div');
+      left.className = 'errand-row-left';
+
+      const dot = document.createElement('span');
+      dot.className = 'errand-dot';
+      dot.setAttribute('aria-hidden', 'true');
+
+      const title = document.createElement('span');
+      title.className = 'errand-row-title';
+      title.textContent = e.title;
+
+      left.appendChild(dot);
+      left.appendChild(title);
+
+      const prog = document.createElement('span');
+      prog.className = 'errand-row-prog';
+      prog.textContent = formatCompactErrandStatus(e);
+
+      row.appendChild(left);
+      row.appendChild(prog);
+      elErrandsList.appendChild(row);
+    }
+  }
+
+  function syncFaunaUI(wildlifeSummary) {
+    if (!elFaunaCount || !wildlifeSummary) return;
+    const count = Number(wildlifeSummary.totalSpotted ?? 0);
+    if (count !== lastFaunaCount) {
+      elFaunaCount.textContent = String(count);
+      lastFaunaCount = count;
+    }
+  }
+
+  function syncNpcPromptUI(nearby) {
+    currentNearbyNpc = nearby;
+    const visible = Boolean(nearby) && activeDialogueNpcId === null;
+    const key = visible
+      ? `${nearby.id}|${nearby.name}|${nearby.role}|${Boolean(nearby.hasErrandAction)}`
+      : 'hidden';
+    if (key === lastNearbyKey) return;
+    lastNearbyKey = key;
+
+    if (visible) {
+      elNpcPromptName.textContent = nearby.name;
+      elNpcPromptRole.textContent = nearby.role;
+      btnNpcPrompt.dataset.errand = String(Boolean(nearby.hasErrandAction));
+      btnNpcPrompt.classList.add('visible');
+      btnNpcPrompt.setAttribute('aria-hidden', 'false');
+    } else {
+      btnNpcPrompt.classList.remove('visible');
+      btnNpcPrompt.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function showToast(text, hexColor = '#56ecff') {
+    elToast.style.setProperty('--toast-color', hexColor);
+    elToast.style.setProperty('--toast-glow', `${hexColor}88`);
+    elToastText.textContent = text;
     elToast.classList.add('visible');
 
     if (toastTimeout) clearTimeout(toastTimeout);
@@ -151,9 +327,133 @@ function init() {
     }, 3200);
   }
 
+  function showCollectionToast(crystal, collectedCount) {
+    const hex = toHexColor(crystal.color ?? 0x56ecff);
+    showToast(`Collected: ${crystal.name} (${collectedCount}/${gameplay.totalCount})`, hex);
+  }
+
   function setVictoryModalVisible(visible) {
     elVictoryModal.classList.toggle('visible', visible);
     elVictoryModal.setAttribute('aria-hidden', String(!visible));
+  }
+
+  function renderDialoguePayload(payload) {
+    if (!payload) return;
+    elDlgSpeakerName.textContent = payload.npc?.name || 'Villager';
+    elDlgSpeakerRole.textContent = payload.npc?.role || 'Cresthaven Harbor';
+
+    if (payload.weatherRemark) {
+      elDlgWeatherRemark.textContent = payload.weatherRemark;
+      elDlgWeatherChip.style.display = '';
+    } else {
+      elDlgWeatherChip.style.display = 'none';
+    }
+
+    if (payload.greeting) {
+      elDlgGreeting.textContent = payload.greeting;
+      elDlgGreeting.style.display = '';
+    } else {
+      elDlgGreeting.style.display = 'none';
+    }
+
+    elDlgBody.textContent = payload.body || '';
+
+    if (payload.crystalHint) {
+      elDlgHintText.textContent = payload.crystalHint;
+      elDlgHintBox.classList.remove('hidden');
+    } else {
+      elDlgHintBox.classList.add('hidden');
+    }
+
+    const errand = payload.errand;
+    if (errand) {
+      const status = errand.status || 'available';
+      elDlgErrandCard.classList.remove('hidden');
+      elDlgErrandCard.dataset.status = status;
+      elDlgErrandTitle.textContent = errand.title || 'Harbor Errand';
+      elDlgErrandBadge.textContent = ERRAND_STATUS_LABELS[status] || status;
+      elDlgErrandDesc.textContent = errand.description || '';
+      elDlgErrandProgress.textContent = errand.progressText || '';
+      elDlgErrandProgress.style.display = errand.progressText ? '' : 'none';
+
+      btnDlgErrand.dataset.status = status;
+      if (status === 'available') {
+        btnDlgErrand.textContent = 'Accept Errand';
+        btnDlgErrand.disabled = false;
+      } else if (status === 'ready') {
+        btnDlgErrand.textContent = 'Complete Errand!';
+        btnDlgErrand.disabled = false;
+      } else if (status === 'active') {
+        btnDlgErrand.textContent = 'In Progress';
+        btnDlgErrand.disabled = true;
+      } else {
+        btnDlgErrand.textContent = 'Completed';
+        btnDlgErrand.disabled = true;
+      }
+    } else {
+      elDlgErrandCard.classList.add('hidden');
+    }
+  }
+
+  function openDialogueFor(npcId) {
+    if (!npcId) return null;
+    const context = buildContext();
+    const payload = town.getDialoguePayload(npcId, context);
+    if (!payload) return null;
+
+    activeDialogueNpcId = payload.npc?.id ?? npcId;
+    if (typeof player.setInputFrozen === 'function') {
+      player.setInputFrozen(true);
+    }
+    gameplay.playDialogueBlip();
+
+    renderDialoguePayload(payload);
+    elDialogueModal.classList.add('visible');
+    elDialogueModal.setAttribute('aria-hidden', 'false');
+    syncNpcPromptUI(null);
+    return payload;
+  }
+
+  function closeDialogue() {
+    if (activeDialogueNpcId === null) return false;
+    activeDialogueNpcId = null;
+    if (typeof player.setInputFrozen === 'function') {
+      player.setInputFrozen(false);
+    }
+    elDialogueModal.classList.remove('visible');
+    elDialogueModal.setAttribute('aria-hidden', 'true');
+    lastNearbyKey = '';
+    return true;
+  }
+
+  function advanceDialogue() {
+    if (activeDialogueNpcId === null) return null;
+    const payload = town.getDialoguePayload(activeDialogueNpcId, buildContext());
+    if (!payload) return null;
+    gameplay.playDialogueBlip();
+    renderDialoguePayload(payload);
+    return payload;
+  }
+
+  function handleErrandButtonClick() {
+    if (activeDialogueNpcId === null) return;
+    unlockAllAudio();
+    const context = buildContext();
+    const result = town.acceptOrCompleteErrand(activeDialogueNpcId, context);
+    if (result && result.event === 'completed') {
+      gameplay.playErrandCompleteChime();
+      showToast(`Errand Completed: ${result.errand?.title || 'Harbor Errand'}`, '#64ffa8');
+    } else if (result && result.event === 'accepted') {
+      gameplay.playDialogueBlip();
+      showToast(`Errand Accepted: ${result.errand?.title || 'Harbor Errand'}`, '#ffd475');
+    }
+
+    const updatedContext = buildContext();
+    syncErrandsUI(town.getErrandsSummary(updatedContext));
+    const refreshed = town.getDialoguePayload(activeDialogueNpcId, updatedContext);
+    if (refreshed) {
+      renderDialoguePayload(refreshed);
+    }
   }
 
   function cycleSkyPreset() {
@@ -169,6 +469,33 @@ function init() {
     return preset;
   }
 
+  function cycleWeather() {
+    const wPreset = weather.cycleWeather();
+    gameplay.playWeatherChime(weather.getWeatherIndex());
+    syncWeatherUI(wPreset);
+    if (activeDialogueNpcId !== null) {
+      const updated = town.getDialoguePayload(activeDialogueNpcId, buildContext());
+      if (updated?.weatherRemark) {
+        elDlgWeatherRemark.textContent = updated.weatherRemark;
+        elDlgWeatherChip.style.display = '';
+      }
+    }
+    return wPreset;
+  }
+
+  function setWeather(idxOrName) {
+    const wPreset = weather.setWeather(idxOrName);
+    syncWeatherUI(wPreset);
+    if (activeDialogueNpcId !== null) {
+      const updated = town.getDialoguePayload(activeDialogueNpcId, buildContext());
+      if (updated?.weatherRemark) {
+        elDlgWeatherRemark.textContent = updated.weatherRemark;
+        elDlgWeatherChip.style.display = '';
+      }
+    }
+    return wPreset;
+  }
+
   function toggleCameraMode() {
     const mode = player.toggleCameraMode();
     syncCameraUI(mode);
@@ -176,25 +503,35 @@ function init() {
   }
 
   function toggleMute() {
-    gameplay.setMuted(!gameplay.isMuted());
+    const nextMuted = !gameplay.isMuted();
+    gameplay.setMuted(nextMuted);
+    if (typeof weather.setMuted === 'function') {
+      weather.setMuted(nextMuted);
+    }
     syncMuteUI();
   }
 
   // Wire HUD Button Events
   btnSkyPreset.addEventListener('click', () => {
-    gameplay.unlockAudio();
+    unlockAllAudio();
     cycleSkyPreset();
     btnSkyPreset.blur();
   });
 
+  btnWeather.addEventListener('click', () => {
+    unlockAllAudio();
+    cycleWeather();
+    btnWeather.blur();
+  });
+
   btnCameraMode.addEventListener('click', () => {
-    gameplay.unlockAudio();
+    unlockAllAudio();
     toggleCameraMode();
     btnCameraMode.blur();
   });
 
   btnAudioMute.addEventListener('click', () => {
-    gameplay.unlockAudio();
+    unlockAllAudio();
     toggleMute();
     btnAudioMute.blur();
   });
@@ -206,8 +543,32 @@ function init() {
     btnControlsToggle.blur();
   });
 
+  btnNpcPrompt.addEventListener('click', () => {
+    unlockAllAudio();
+    if (activeDialogueNpcId === null && currentNearbyNpc) {
+      openDialogueFor(currentNearbyNpc.id);
+    }
+    btnNpcPrompt.blur();
+  });
+
+  btnDlgErrand.addEventListener('click', () => {
+    handleErrandButtonClick();
+    btnDlgErrand.blur();
+  });
+
+  btnDlgNext.addEventListener('click', () => {
+    unlockAllAudio();
+    advanceDialogue();
+    btnDlgNext.blur();
+  });
+
+  btnDlgClose.addEventListener('click', () => {
+    closeDialogue();
+    btnDlgClose.blur();
+  });
+
   btnVictoryReset.addEventListener('click', () => {
-    gameplay.unlockAudio();
+    unlockAllAudio();
     gameplay.reset();
     victoryShown = false;
     setVictoryModalVisible(false);
@@ -220,26 +581,51 @@ function init() {
     btnVictoryClose.blur();
   });
 
-  // Unlock Web Audio on first user interaction
+  // Unlock Web Audio on both gameplay and weather systems on first interaction
   const onFirstInteract = () => {
-    gameplay.unlockAudio();
+    unlockAllAudio();
   };
   window.addEventListener('pointerdown', onFirstInteract, { passive: true });
   window.addEventListener('keydown', onFirstInteract, { passive: true });
 
-  // Keyboard shortcuts (T = Sky Preset, R = Reset Position, M = Mute; C is handled by player.js)
+  // Keyboard shortcuts (short debounce prevents double-firing under slow frames)
+  let lastToggleKeyTime = 0;
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
 
+    const now = performance.now();
     if (event.code === 'KeyT') {
+      if (now - lastToggleKeyTime < 120) return;
+      lastToggleKeyTime = now;
       cycleSkyPreset();
-    } else if (event.code === 'KeyR') {
-      player.resetPosition();
+    } else if (event.code === 'KeyG') {
+      if (now - lastToggleKeyTime < 120) return;
+      lastToggleKeyTime = now;
+      cycleWeather();
+    } else if (event.code === 'KeyE') {
+      if (now - lastToggleKeyTime < 120) return;
+      lastToggleKeyTime = now;
+      if (activeDialogueNpcId !== null) {
+        closeDialogue();
+      } else {
+        const nearby = town.getNearbyNPC(player.getState().position);
+        if (nearby) {
+          openDialogueFor(nearby.id);
+        }
+      }
+    } else if (event.code === 'Escape') {
+      if (activeDialogueNpcId !== null) {
+        closeDialogue();
+      } else if (elVictoryModal.classList.contains('visible')) {
+        setVictoryModalVisible(false);
+      }
     } else if (event.code === 'KeyM') {
       toggleMute();
-    } else if (event.code === 'Escape' && elVictoryModal.classList.contains('visible')) {
-      setVictoryModalVisible(false);
+    } else if (event.code === 'KeyR') {
+      if (activeDialogueNpcId === null) {
+        player.resetPosition();
+      }
     }
   });
 
@@ -249,38 +635,65 @@ function init() {
     const height = Math.max(1, window.innerHeight);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height, false);
   }
   window.addEventListener('resize', handleResize);
 
   // Initialize HUD from live modules
+  const initState = player.getState();
+  const initWildlife = wildlife.getSummary(initState.position);
   syncSkyUI(world.getCurrentPreset());
-  syncCameraUI(player.getState().cameraMode);
+  syncWeatherUI(weather.getCurrentWeather());
+  syncCameraUI(initState.cameraMode);
   syncMuteUI();
   syncCrystalsUI();
+  syncFaunaUI(initWildlife);
+  syncErrandsUI(town.getErrandsSummary(buildContext(initState, initWildlife)));
 
   // Expose live inspection & control handle for debugging and automated verification
   window.__SKYCREST__ = {
     world,
+    weather,
+    town,
+    wildlife,
     player,
     gameplay,
     setSkyPreset,
     cycleSkyPreset,
+    setWeather,
+    cycleWeather,
     toggleCameraMode,
+    openDialogueFor,
+    closeDialogue,
     getStatus() {
       const pState = player.getState();
       const preset = world.getCurrentPreset();
+      const wPreset = weather.getCurrentWeather();
+      const wildlifeSummary = wildlife.getSummary(pState.position);
+      const context = buildContext(pState, wildlifeSummary);
+      const nearbyNpc = town.getNearbyNPC(pState.position);
+      const errands = town.getErrandsSummary(context);
       return {
+        skyPreset: preset?.id ?? 'daylight',
+        skyPresetIndex: world.getPresetIndex(),
         presetIndex: world.getPresetIndex(),
         presetId: preset?.id ?? null,
         presetName: preset?.name ?? '',
+        weather: wPreset?.id ?? 'clear',
+        weatherIndex: weather.getWeatherIndex(),
+        weatherName: wPreset?.name ?? 'Clear',
         cameraMode: pState.cameraMode,
-        player: pState,
         collectedCount: gameplay.getCollectedCount(),
         totalCrystals: gameplay.totalCount,
         crystals: gameplay.getCrystals(),
         nearestUncollected: gameplay.getNearestUncollected(pState.position),
+        nearbyNpc,
+        dialogueOpen: activeDialogueNpcId !== null,
+        activeDialogueNpcId,
+        errands,
+        wildlife: wildlifeSummary,
+        player: pState,
         muted: gameplay.isMuted(),
       };
     },
@@ -299,7 +712,7 @@ function init() {
 
   const camForward = new THREE.Vector3();
 
-  function updateHUD(pState) {
+  function updateHUD(pState, wildlifeSummary) {
     // Location pill
     const locText = pState.currentIsland || 'Open Skies';
     if (locText !== lastLocation) {
@@ -393,9 +806,17 @@ function init() {
       elCompassArrow.style.opacity = '0.35';
       elCompassArrow.style.transform = 'rotate(0deg)';
     }
+
+    // Nearby NPC interaction prompt
+    const nearby = activeDialogueNpcId === null ? town.getNearbyNPC(pState.position) : null;
+    syncNpcPromptUI(nearby);
+
+    // Fauna spotted badge & Harbor Errands mini-tracker
+    syncFaunaUI(wildlifeSummary);
+    syncErrandsUI(town.getErrandsSummary(buildContext(pState, wildlifeSummary)));
   }
 
-  // Main Animation Loop
+  // Main Animation Loop (exact v2 system order)
   let lastNow = performance.now();
   let elapsedTime = 0;
 
@@ -407,11 +828,32 @@ function init() {
     const dt = Math.min(0.05, Math.max(0.0001, rawDelta));
     elapsedTime += dt;
 
-    player.update(dt, elapsedTime);
+    // 1. Compute active wind vector at player's current position
+    const prevPos = player.getState().position;
+    const windVec = weather.getWindVector(prevPos, elapsedTime);
+
+    // 2. Update player physics & camera with wind
+    player.update(dt, elapsedTime, windVec);
+
+    // 3. Snapshot player state
     const pState = player.getState();
 
+    // 4. Update atmospheric weather (rain, fog wisps, lightning, world visuals, audio)
+    weather.update(dt, elapsedTime, pState.position, camera);
+
+    // 5. Update world (sky dome, ocean waves, clouds, foliage sway)
     world.update(dt, elapsedTime, pState.position);
 
+    // 6. Query night factor for warm town windows, lanterns, and lighthouse beam
+    const nightFactor = typeof world.getNightFactor === 'function' ? world.getNightFactor() : 0;
+
+    // 7. Update Cresthaven Harbor & interactive NPCs
+    town.update(dt, elapsedTime, pState.position, nightFactor, windVec);
+
+    // 8. Update flocks, sea life, and reactive land wildlife
+    wildlife.update(dt, elapsedTime, pState.position, weather.getBlendedState());
+
+    // 9. Update Skycrest crystals & collection bursts
     const { newlyCollected, allCollected } = gameplay.update(dt, elapsedTime, pState.position);
     if (newlyCollected) {
       syncCrystalsUI();
@@ -422,7 +864,11 @@ function init() {
       }
     }
 
-    updateHUD(pState);
+    // 10. Sync HUD (location, telemetry, crystals, nearby NPC, errands, fauna)
+    const wildlifeSummary = wildlife.getSummary(pState.position);
+    updateHUD(pState, wildlifeSummary);
+
+    // 11. Render frame
     renderer.render(scene, camera);
   }
 
