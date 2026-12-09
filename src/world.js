@@ -561,6 +561,8 @@ function createMainIsland(textures, sunDirRef) {
     bumpScale: 0.24,
   });
 
+  mat.customProgramCacheKey = () => 'skycrest-painterly-terrain-v2';
+
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGrassTex = terrainUniforms.uGrassTex;
     shader.uniforms.uRockTex = terrainUniforms.uRockTex;
@@ -1475,9 +1477,12 @@ export function createWorld(scene, renderer) {
   const tmpFogColor = new THREE.Color();
   const tmpCloudColor = new THREE.Color();
   const tmpStormCloud = new THREE.Color(0x3a4659);
+  const tmpLightningFog = new THREE.Color(0xbcd8ff);
+  const tmpLightningCloud = new THREE.Color(0xdceaff);
   const tmpHorizonColor = new THREE.Color();
   const tmpWaterColor = new THREE.Color();
   const tmpDeepColor = new THREE.Color();
+  let lastFogTintHex = weatherMod.fogTint.getHex();
 
   function recomputeAtmosphere() {
     const preset = SKY_PRESETS[presetIndex];
@@ -1490,7 +1495,7 @@ export function createWorld(scene, renderer) {
       tmpFogColor.lerp(weatherMod.fogTint, clamp(weatherMod.fogColorBlend, 0, 0.92));
     }
     if (weatherMod.lightningFlash > 0.005) {
-      tmpFogColor.lerp(new THREE.Color(0xbcd8ff), weatherMod.lightningFlash * 0.35);
+      tmpFogColor.lerp(tmpLightningFog, weatherMod.lightningFlash * 0.35);
     }
     fog.color.copy(tmpFogColor);
     fog.density = baseFogDensity * clamp(weatherMod.fogDensityMul, 0.7, 4.5);
@@ -1557,7 +1562,7 @@ export function createWorld(scene, renderer) {
       tmpCloudColor.lerp(tmpStormCloud, clamp(weatherMod.cloudDarken * 0.88, 0, 0.88));
     }
     if (weatherMod.lightningFlash > 0.005) {
-      tmpCloudColor.lerp(new THREE.Color(0xdceaff), weatherMod.lightningFlash * 0.55);
+      tmpCloudColor.lerp(tmpLightningCloud, weatherMod.lightningFlash * 0.55);
     }
     cloudSystem.material.color.copy(tmpCloudColor);
     cloudSystem.material.opacity = clamp(weatherMod.cloudOpacity, 0.65, 1.0);
@@ -1596,16 +1601,48 @@ export function createWorld(scene, renderer) {
 
   function applyWeatherVisuals(state) {
     if (!state) return;
-    if (typeof state.fogDensityMul === 'number') weatherMod.fogDensityMul = state.fogDensityMul;
-    if (typeof state.fogColorBlend === 'number') weatherMod.fogColorBlend = state.fogColorBlend;
-    if (typeof state.fogTint === 'number') weatherMod.fogTint.setHex(state.fogTint);
-    if (typeof state.lightDim === 'number') weatherMod.lightDim = state.lightDim;
-    if (typeof state.cloudDarken === 'number') weatherMod.cloudDarken = state.cloudDarken;
-    if (typeof state.cloudOpacity === 'number') weatherMod.cloudOpacity = state.cloudOpacity;
-    if (typeof state.waveChop === 'number') weatherMod.waveChop = state.waveChop;
-    if (typeof state.wetness === 'number') weatherMod.wetness = state.wetness;
-    if (typeof state.lightningFlash === 'number') weatherMod.lightningFlash = state.lightningFlash;
-    recomputeAtmosphere();
+    let dirty = false;
+    const eps = 1e-4;
+    if (typeof state.fogDensityMul === 'number' && Math.abs(state.fogDensityMul - weatherMod.fogDensityMul) > eps) {
+      weatherMod.fogDensityMul = state.fogDensityMul;
+      dirty = true;
+    }
+    if (typeof state.fogColorBlend === 'number' && Math.abs(state.fogColorBlend - weatherMod.fogColorBlend) > eps) {
+      weatherMod.fogColorBlend = state.fogColorBlend;
+      dirty = true;
+    }
+    if (typeof state.fogTint === 'number' && state.fogTint !== lastFogTintHex) {
+      lastFogTintHex = state.fogTint;
+      weatherMod.fogTint.setHex(state.fogTint);
+      dirty = true;
+    }
+    if (typeof state.lightDim === 'number' && Math.abs(state.lightDim - weatherMod.lightDim) > eps) {
+      weatherMod.lightDim = state.lightDim;
+      dirty = true;
+    }
+    if (typeof state.cloudDarken === 'number' && Math.abs(state.cloudDarken - weatherMod.cloudDarken) > eps) {
+      weatherMod.cloudDarken = state.cloudDarken;
+      dirty = true;
+    }
+    if (typeof state.cloudOpacity === 'number' && Math.abs(state.cloudOpacity - weatherMod.cloudOpacity) > eps) {
+      weatherMod.cloudOpacity = state.cloudOpacity;
+      dirty = true;
+    }
+    if (typeof state.waveChop === 'number' && Math.abs(state.waveChop - weatherMod.waveChop) > eps) {
+      weatherMod.waveChop = state.waveChop;
+      dirty = true;
+    }
+    if (typeof state.wetness === 'number' && Math.abs(state.wetness - weatherMod.wetness) > eps) {
+      weatherMod.wetness = state.wetness;
+      dirty = true;
+    }
+    if (typeof state.lightningFlash === 'number' && Math.abs(state.lightningFlash - weatherMod.lightningFlash) > eps) {
+      weatherMod.lightningFlash = state.lightningFlash;
+      dirty = true;
+    }
+    if (dirty) {
+      recomputeAtmosphere();
+    }
   }
 
   function getNightFactor() {

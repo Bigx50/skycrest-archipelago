@@ -7,6 +7,7 @@ import {
   getTerrainHeight,
   getTerrainNormal,
   getSkyIslandSurfaceAt,
+  getTownStructureSurfaceAt,
   getSupportSurface,
   resolveTownCollisions,
   getZoneNameAt,
@@ -708,7 +709,27 @@ function clampCameraToWorld(camPos, lookTarget, playerY) {
     sightlineMinCamY = Math.max(sightlineMinCamY, lookTarget.y + needed / 0.8);
   }
 
-  const strictFloor = Math.max(maxTerrain + CAM_CLEARANCE, SEA_LEVEL + CAM_CLEARANCE);
+  let strictFloor = Math.max(maxTerrain + CAM_CLEARANCE, SEA_LEVEL + CAM_CLEARANCE);
+
+  // Keep camera above Cresthaven Pier deck when player is standing on or above the pier
+  const pierHit = getTownStructureSurfaceAt(camPos.x, camPos.z);
+  if (pierHit && playerY >= pierHit.height - 0.6) {
+    strictFloor = Math.max(strictFloor, pierHit.height + CAM_CLEARANCE);
+  }
+
+  // Prevent camera from swinging inside Cresthaven Harbor buildings, stalls, fountain, or lighthouse
+  const lh = TOWN_LAYOUT ? TOWN_LAYOUT.lighthouse : null;
+  const lhTopY = lh ? (lh.baseY || 9) + lh.height + 2.5 : 35;
+  const nearLh = lh && Math.hypot(camPos.x - lh.x, camPos.z - lh.z) < lh.radius + 3.5;
+  if ((nearLh && camPos.y < lhTopY) || camPos.y < 14.5) {
+    const col = resolveTownCollisions(camPos.x, camPos.z, 0.95);
+    if (col.collided) {
+      camPos.x = col.x;
+      camPos.z = col.z;
+      const pushedTerrain = getTerrainHeight(camPos.x, camPos.z);
+      strictFloor = Math.max(strictFloor, pushedTerrain + CAM_CLEARANCE);
+    }
+  }
 
   // Check sky island bodies so camera never clips inside a floating island
   for (let i = 0; i < SKY_ISLANDS.length; i++) {
@@ -830,6 +851,7 @@ export function createPlayerController(scene, camera, domElement) {
   let coyoteTimer = COYOTE_TIME;
   let airTime = 0;
   let currentIsland = 'Skycrest Main Island';
+  let currentSupportType = 'terrain';
   let inputFrozen = false;
 
   // Heavy arcade weight feedback & exploration milestone state
@@ -837,6 +859,7 @@ export function createPlayerController(scene, camera, domElement) {
   let cameraLandDip = 0;
   let maxAltitudeReached = 0;
   const visitedSkyIslandsSet = new Set();
+  const visitedSkyIslandsArray = [];
   let visitedLighthouse = false;
 
   // Jump / Spacebar state machine
@@ -1593,6 +1616,7 @@ export function createPlayerController(scene, camera, domElement) {
     }
 
     // Resolve live zone name & exploration milestones
+    currentSupportType = support.type;
     currentIsland = getZoneNameAt(
       position.x,
       position.z,
@@ -1607,7 +1631,10 @@ export function createPlayerController(scene, camera, domElement) {
       maxAltitudeReached = alt;
     }
     if (isGrounded && support.type === 'sky' && support.island) {
-      visitedSkyIslandsSet.add(support.island.id);
+      if (!visitedSkyIslandsSet.has(support.island.id)) {
+        visitedSkyIslandsSet.add(support.island.id);
+        visitedSkyIslandsArray.push(support.island.id);
+      }
     }
     if (lh && !visitedLighthouse) {
       const distLh = Math.hypot(position.x - lh.x, position.z - lh.z);
@@ -1915,9 +1942,11 @@ export function createPlayerController(scene, camera, domElement) {
       boostEnergy,
       cameraMode,
       currentIsland,
+      supportType: currentSupportType,
       isLandingImpact: landingSquash > 0.08,
+      landingImpactStrength: landingSquash,
       maxAltitudeReached,
-      visitedSkyIslands: Array.from(visitedSkyIslandsSet),
+      visitedSkyIslands: visitedSkyIslandsArray,
       visitedLighthouse,
     };
   }

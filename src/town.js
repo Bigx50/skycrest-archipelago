@@ -301,12 +301,12 @@ export function createTownAndNPCs(scene) {
     const d = b.depth;
     const h = b.height;
 
-    // Deep stone plinth so building never floats on coastal slopes
+    // Deep stone plinth so building never floats on coastal slopes (covers up to ~2.8u drop)
     const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.5, 2.4, d + 0.5),
+      new THREE.BoxGeometry(w + 0.5, 3.4, d + 0.5),
       stoneMat
     );
-    plinth.position.y = -0.85;
+    plinth.position.y = -1.35;
     plinth.receiveShadow = true;
     plinth.castShadow = true;
     bGroup.add(plinth);
@@ -330,7 +330,6 @@ export function createTownAndNPCs(scene) {
       for (const sz of [-1, 1]) {
         const post = new THREE.Mesh(postGeo, timberMat);
         post.position.set(sx * (w * 0.5 - 0.06), h * 0.5 + 0.2, sz * (d * 0.5 - 0.06));
-        post.castShadow = true;
         bGroup.add(post);
       }
     }
@@ -489,13 +488,11 @@ export function createTownAndNPCs(scene) {
       const px = pier.x + side * (pier.halfWidth - 0.45);
       const piling = new THREE.Mesh(pilingGeo, timberMat);
       piling.position.set(px, pier.deckY - 5.4, z);
-      piling.castShadow = true;
       pierGroup.add(piling);
 
       if (i % 2 === 0 || i === postSteps) {
         const bollard = new THREE.Mesh(bollardGeo, timberMat);
         bollard.position.set(px, pier.deckY + 0.45, z);
-        bollard.castShadow = true;
         pierGroup.add(bollard);
       }
     }
@@ -515,7 +512,6 @@ export function createTownAndNPCs(scene) {
     const crate = new THREE.Mesh(new THREE.BoxGeometry(cs, cs, cs), crateMat);
     crate.position.set(cx, cy, cz);
     crate.rotation.y = cx * 0.4;
-    crate.castShadow = true;
     crate.receiveShadow = true;
     pierGroup.add(crate);
   });
@@ -755,7 +751,6 @@ export function createTownAndNPCs(scene) {
 
     const pole = new THREE.Mesh(lanternPoleGeo, ironMat);
     pole.position.y = 1.8;
-    pole.castShadow = true;
     lGroup.add(pole);
 
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.08), ironMat);
@@ -823,7 +818,6 @@ export function createTownAndNPCs(scene) {
     for (const sx of [-0.18, 0.18]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.72, 7), bootMat);
       leg.position.set(sx, 0.36, 0);
-      leg.castShadow = true;
       bodyRoot.add(leg);
     }
 
@@ -852,7 +846,6 @@ export function createTownAndNPCs(scene) {
     const headPivot = new THREE.Group();
     headPivot.position.y = 1.72;
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), skinMat);
-    head.castShadow = true;
     headPivot.add(head);
 
     // Subtle eyes facing +Z
@@ -986,13 +979,11 @@ export function createTownAndNPCs(scene) {
     if (st.completed) {
       status = 'completed';
       progressText = 'Completed';
-    } else if (st.accepted && requirementMet) {
+    } else if (requirementMet) {
+      // Allow immediate one-click turn-in when requirement is already fulfilled
       status = 'ready';
     } else if (st.accepted) {
       status = 'active';
-    } else if (requirementMet) {
-      // Allow completing smoothly once accepted, or show ready immediately if already explored
-      status = 'available';
     }
 
     return {
@@ -1088,17 +1079,17 @@ export function createTownAndNPCs(scene) {
     const errandId = entry.def.errandId;
     const st = errandProgress[errandId];
     const evaluated = evaluateErrand(errandId, context);
-    if (!st || !evaluated) return { event: null, errand: null };
+    if (!st || !evaluated || st.completed) return { event: null, errand: evaluated };
+
+    if (evaluated.requirementMet) {
+      st.accepted = true;
+      st.completed = true;
+      return { event: 'completed', errand: evaluateErrand(errandId, context) };
+    }
 
     if (!st.accepted) {
       st.accepted = true;
-      // If the player already fulfilled the requirement before talking, mark ready immediately!
       return { event: 'accepted', errand: evaluateErrand(errandId, context) };
-    }
-
-    if (st.accepted && !st.completed && evaluated.requirementMet) {
-      st.completed = true;
-      return { event: 'completed', errand: evaluateErrand(errandId, context) };
     }
 
     return { event: null, errand: evaluated };
@@ -1190,6 +1181,23 @@ export function createTownAndNPCs(scene) {
   }
 
   function dispose() {
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    group.traverse((obj) => {
+      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose();
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          if (mats[i] && !disposedMats.has(mats[i])) {
+            disposedMats.add(mats[i]);
+            mats[i].dispose();
+          }
+        }
+      }
+    });
     Object.values(textures).forEach((tex) => tex.dispose());
     scene.remove(group);
   }

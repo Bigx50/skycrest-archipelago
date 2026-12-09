@@ -410,6 +410,115 @@ function createAudioSynth() {
     }
   }
 
+  let stepParity = 0;
+
+  function playFootstep(surfaceType = 'terrain') {
+    const ctx = canPlay();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      stepParity = 1 - stepParity;
+      const pitchJitter = stepParity === 0 ? 1.0 : 1.09;
+
+      if (surfaceType === 'pier') {
+        // Resonant hollow wooden pier plank knock
+        playTone(ctx, {
+          freq: 145 * pitchJitter,
+          startTime: now,
+          duration: 0.085,
+          gainPeak: 0.055,
+          type: 'triangle',
+          attack: 0.004,
+        });
+        playTone(ctx, {
+          freq: 310 * pitchJitter,
+          startTime: now,
+          duration: 0.055,
+          gainPeak: 0.028,
+          type: 'sine',
+          attack: 0.003,
+        });
+      } else {
+        // Soft earthy grass / trail step brush + subtle low weight
+        const buf = ensureNoiseBuffer(ctx);
+        if (buf) {
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          const filter = ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.setValueAtTime(620 * pitchJitter, now);
+          filter.Q.setValueAtTime(1.1, now);
+          const gain = ctx.createGain();
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(0.032, now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+          src.connect(filter);
+          filter.connect(gain);
+          gain.connect(ctx.destination);
+          src.start(now);
+          src.stop(now + 0.09);
+        }
+        playTone(ctx, {
+          freq: 92 * pitchJitter,
+          startTime: now,
+          duration: 0.065,
+          gainPeak: 0.025,
+          type: 'sine',
+          attack: 0.005,
+        });
+      }
+    } catch {
+      // Never throw on Web Audio failures
+    }
+  }
+
+  function playLandingThud(strength = 0.6, surfaceType = 'terrain') {
+    const ctx = canPlay();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const s = Math.max(0.25, Math.min(1.0, Number(strength) || 0.6));
+
+      // Low-end weighted impact punch
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const startFreq = surfaceType === 'pier' ? 140 : 105;
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.11 * s, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
+
+      // Soft dust/wood scuff transient
+      const buf = ensureNoiseBuffer(ctx);
+      if (buf) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(surfaceType === 'pier' ? 950 : 680, now);
+        const nGain = ctx.createGain();
+        nGain.gain.setValueAtTime(0.0001, now);
+        nGain.gain.linearRampToValueAtTime(0.055 * s, now + 0.01);
+        nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        src.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(ctx.destination);
+        src.start(now);
+        src.stop(now + 0.15);
+      }
+    } catch {
+      // Never throw on Web Audio failures
+    }
+  }
+
   function setMuted(value) {
     muted = Boolean(value);
   }
@@ -428,6 +537,8 @@ function createAudioSynth() {
     playWeatherChime,
     playDialogueBlip,
     playErrandCompleteChime,
+    playFootstep,
+    playLandingThud,
   };
 }
 
@@ -804,6 +915,8 @@ export function createGameplay(scene) {
     playWeatherChime: audio.playWeatherChime,
     playDialogueBlip: audio.playDialogueBlip,
     playErrandCompleteChime: audio.playErrandCompleteChime,
+    playFootstep: audio.playFootstep,
+    playLandingThud: audio.playLandingThud,
     reset,
     update,
   };

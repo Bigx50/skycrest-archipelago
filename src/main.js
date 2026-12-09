@@ -59,11 +59,32 @@ function formatCompactErrandStatus(errand) {
 
 function init() {
   const canvas = document.getElementById('viewport');
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    powerPreference: 'high-performance',
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+  } catch (err) {
+    const notice = document.createElement('div');
+    notice.style.cssText =
+      'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b1829;color:#f0f6ff;font-family:system-ui,sans-serif;padding:24px;text-align:center;z-index:9999;';
+    notice.textContent =
+      'Skycrest Archipelago requires WebGL to render its 3D world. Please enable hardware acceleration or try another browser.';
+    document.body.appendChild(notice);
+    return;
+  }
+
+  let contextLost = false;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    contextLost = true;
   });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false;
+  });
+
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -807,36 +828,69 @@ function init() {
       elCompassArrow.style.transform = 'rotate(0deg)';
     }
 
-    // Nearby NPC interaction prompt
-    const nearby = activeDialogueNpcId === null ? town.getNearbyNPC(pState.position) : null;
-    syncNpcPromptUI(nearby);
-
-    // Fauna spotted badge & Harbor Errands mini-tracker
-    syncFaunaUI(wildlifeSummary);
-    syncErrandsUI(town.getErrandsSummary(buildContext(pState, wildlifeSummary)));
+    // Slow HUD updates (NPC proximity, fauna counter, Harbor Errands) throttled to ~7 Hz
+    if (wildlifeSummary !== null) {
+      const nearby = activeDialogueNpcId === null ? town.getNearbyNPC(pState.position) : null;
+      syncNpcPromptUI(nearby);
+      syncFaunaUI(wildlifeSummary);
+      syncErrandsUI(town.getErrandsSummary(buildContext(pState, wildlifeSummary)));
+    }
   }
 
   // Main Animation Loop (exact v2 system order)
   let lastNow = performance.now();
   let elapsedTime = 0;
+  let hudSlowAccum = 0.14;
+  let footstepAccum = 0;
+  let wasLandingImpact = false;
+  const lastPlayerPos = {
+    x: initState.position.x,
+    y: initState.position.y,
+    z: initState.position.z,
+  };
 
   function animate(now) {
     requestAnimationFrame(animate);
+    if (contextLost) return;
 
     const rawDelta = (now - lastNow) / 1000;
     lastNow = now;
     const dt = Math.min(0.05, Math.max(0.0001, rawDelta));
     elapsedTime += dt;
 
-    // 1. Compute active wind vector at player's current position
-    const prevPos = player.getState().position;
-    const windVec = weather.getWindVector(prevPos, elapsedTime);
+    // 1. Compute active wind vector at player's last known position (zero duplicate getState)
+    const windVec = weather.getWindVector(lastPlayerPos, elapsedTime);
 
     // 2. Update player physics & camera with wind
     player.update(dt, elapsedTime, windVec);
 
-    // 3. Snapshot player state
+    // 3. Single player state snapshot per frame
     const pState = player.getState();
+    lastPlayerPos.x = pState.position.x;
+    lastPlayerPos.y = pState.position.y;
+    lastPlayerPos.z = pState.position.z;
+
+    // Tactile surface-aware footsteps & weighted landing impact audio
+    if (pState.isLandingImpact && !wasLandingImpact) {
+      if (typeof gameplay.playLandingThud === 'function') {
+        gameplay.playLandingThud(pState.landingImpactStrength || 0.6, pState.supportType);
+      }
+      footstepAccum = 0;
+    }
+    wasLandingImpact = Boolean(pState.isLandingImpact);
+
+    if (pState.isGrounded && pState.speed > 1.8) {
+      const stepInterval = pState.isBoosting ? 0.25 : 0.34;
+      footstepAccum += dt;
+      if (footstepAccum >= stepInterval) {
+        footstepAccum -= stepInterval;
+        if (typeof gameplay.playFootstep === 'function') {
+          gameplay.playFootstep(pState.supportType);
+        }
+      }
+    } else {
+      footstepAccum = 0.18;
+    }
 
     // 4. Update atmospheric weather (rain, fog wisps, lightning, world visuals, audio)
     weather.update(dt, elapsedTime, pState.position, camera);
@@ -864,8 +918,13 @@ function init() {
       }
     }
 
-    // 10. Sync HUD (location, telemetry, crystals, nearby NPC, errands, fauna)
-    const wildlifeSummary = wildlife.getSummary(pState.position);
+    // 10. Sync HUD (fast telemetry every frame, slow errand/fauna/NPC checks at ~7 Hz)
+    hudSlowAccum += dt;
+    let wildlifeSummary = null;
+    if (hudSlowAccum >= 0.14 || newlyCollected) {
+      hudSlowAccum = 0;
+      wildlifeSummary = wildlife.getSummary(pState.position);
+    }
     updateHUD(pState, wildlifeSummary);
 
     // 11. Render frame

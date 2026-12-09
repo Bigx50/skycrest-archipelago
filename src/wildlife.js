@@ -804,6 +804,16 @@ export function createWildlifeSystem(scene) {
     }
   }
 
+  const cachedCounts = {
+    birds: birds.length,
+    fish: fishList.length,
+    rays: rays.length,
+    dolphins: dolphins.length,
+    foxes: foxes.length,
+    rabbits: rabbits.length,
+    crabs: crabs.length,
+  };
+
   function getSummary(playerPos = null) {
     if (playerPos && spottedSet.size === 0) {
       // Allow immediate spotting check even before first update tick
@@ -812,15 +822,7 @@ export function createWildlifeSystem(scene) {
       }
     }
     return {
-      counts: {
-        birds: birds.length,
-        fish: fishList.length,
-        rays: rays.length,
-        dolphins: dolphins.length,
-        foxes: foxes.length,
-        rabbits: rabbits.length,
-        crabs: crabs.length,
-      },
+      counts: cachedCounts,
       spottedSpecies: Array.from(spottedSet),
       totalSpotted: spottedSet.size,
       nearbySpecies: lastNearbySpecies,
@@ -828,6 +830,23 @@ export function createWildlifeSystem(scene) {
   }
 
   function dispose() {
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    group.traverse((obj) => {
+      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose();
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          if (mats[i] && !disposedMats.has(mats[i])) {
+            disposedMats.add(mats[i]);
+            mats[i].dispose();
+          }
+        }
+      }
+    });
     scene.remove(group);
   }
 

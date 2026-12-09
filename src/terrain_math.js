@@ -773,8 +773,61 @@ export function getTownStructureSurfaceAt(x, z) {
 }
 
 /**
+ * Helper: resolves circle vs Three.js Y-rotated OBB in XZ plane.
+ * Three.js rotation.y = theta maps local (lx, lz) -> world:
+ *   wx =  lx * cos(theta) + lz * sin(theta)
+ *   wz = -lx * sin(theta) + lz * cos(theta)
+ * Inverse (world -> local):
+ *   lx =  dx * cos(theta) - dz * sin(theta)
+ *   lz =  dx * sin(theta) + dz * cos(theta)
+ */
+function resolveOBB2D(px, pz, cx, cz, halfW, halfD, rotationY, r) {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const cosY = Math.cos(rotationY);
+  const sinY = Math.sin(rotationY);
+
+  const localX = dx * cosY - dz * sinY;
+  const localZ = dx * sinY + dz * cosY;
+
+  const clampedX = clamp(localX, -halfW, halfW);
+  const clampedZ = clamp(localZ, -halfD, halfD);
+
+  const diffX = localX - clampedX;
+  const diffZ = localZ - clampedZ;
+  const distSq = diffX * diffX + diffZ * diffZ;
+
+  if (distSq >= r * r) {
+    return null;
+  }
+
+  let pushLocalX = 0;
+  let pushLocalZ = 0;
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const overlap = r - dist;
+    pushLocalX = (diffX / dist) * overlap;
+    pushLocalZ = (diffZ / dist) * overlap;
+  } else {
+    const penX = halfW - Math.abs(localX);
+    const penZ = halfD - Math.abs(localZ);
+    if (penX < penZ) {
+      pushLocalX = (localX >= 0 ? 1 : -1) * (penX + r);
+    } else {
+      pushLocalZ = (localZ >= 0 ? 1 : -1) * (penZ + r);
+    }
+  }
+
+  return {
+    dx: pushLocalX * cosY + pushLocalZ * sinY,
+    dz: -pushLocalX * sinY + pushLocalZ * cosY,
+  };
+}
+
+/**
  * Resolves horizontal circle vs OBB/circle collisions against all Cresthaven Harbor
- * buildings and the Lighthouse. Returns { x, z, collided }.
+ * buildings, market stalls, the central plaza fountain, and the Lighthouse.
+ * Returns { x, z, collided }.
  */
 export function resolveTownCollisions(x, z, radius = 0.7) {
   let outX = x;
@@ -783,58 +836,64 @@ export function resolveTownCollisions(x, z, radius = 0.7) {
   const r = Math.max(0.1, Number.isFinite(radius) ? radius : 0.7);
 
   for (let pass = 0; pass < 2; pass++) {
-    // 1. Oriented bounding box collision against all buildings
+    // 1. Oriented bounding box collision against all buildings (exact Three.js rotation.y parity)
     for (let i = 0; i < TOWN_LAYOUT.buildings.length; i++) {
       const b = TOWN_LAYOUT.buildings[i];
-      const halfW = b.width * 0.5 + 0.12;
-      const halfD = b.depth * 0.5 + 0.12;
-
-      const dx = outX - b.x;
-      const dz = outZ - b.z;
-      const cosR = Math.cos(-b.rotationY);
-      const sinR = Math.sin(-b.rotationY);
-
-      // Rotate into building local space
-      const localX = dx * cosR - dz * sinR;
-      const localZ = dx * sinR + dz * cosR;
-
-      const clampedX = clamp(localX, -halfW, halfW);
-      const clampedZ = clamp(localZ, -halfD, halfD);
-
-      const diffX = localX - clampedX;
-      const diffZ = localZ - clampedZ;
-      const distSq = diffX * diffX + diffZ * diffZ;
-
-      if (distSq < r * r) {
+      const push = resolveOBB2D(
+        outX,
+        outZ,
+        b.x,
+        b.z,
+        b.width * 0.5 + 0.12,
+        b.depth * 0.5 + 0.12,
+        b.rotationY || 0,
+        r
+      );
+      if (push) {
         collided = true;
-        let pushLocalX = 0;
-        let pushLocalZ = 0;
-
-        if (distSq > 1e-8) {
-          const dist = Math.sqrt(distSq);
-          const overlap = r - dist;
-          pushLocalX = (diffX / dist) * overlap;
-          pushLocalZ = (diffZ / dist) * overlap;
-        } else {
-          // Point is strictly inside the building footprint; push out nearest face
-          const penX = halfW - Math.abs(localX);
-          const penZ = halfD - Math.abs(localZ);
-          if (penX < penZ) {
-            pushLocalX = (localX >= 0 ? 1 : -1) * (penX + r);
-          } else {
-            pushLocalZ = (localZ >= 0 ? 1 : -1) * (penZ + r);
-          }
-        }
-
-        // Rotate push vector back to world space (+b.rotationY)
-        const cosW = Math.cos(b.rotationY);
-        const sinW = Math.sin(b.rotationY);
-        outX += pushLocalX * cosW - pushLocalZ * sinW;
-        outZ += pushLocalX * sinW + pushLocalZ * cosW;
+        outX += push.dx;
+        outZ += push.dz;
       }
     }
 
-    // 2. Cylindrical collision against the Lighthouse tower
+    // 2. Oriented bounding box collision against market stalls
+    for (let i = 0; i < TOWN_LAYOUT.stalls.length; i++) {
+      const st = TOWN_LAYOUT.stalls[i];
+      const push = resolveOBB2D(
+        outX,
+        outZ,
+        st.x,
+        st.z,
+        1.78,
+        0.78,
+        st.rotationY || 0,
+        r
+      );
+      if (push) {
+        collided = true;
+        outX += push.dx;
+        outZ += push.dz;
+      }
+    }
+
+    // 3. Cylindrical collision against the central stone plaza fountain
+    const fMinDist = 3.45 + r;
+    const fdx = outX - TOWN_LAYOUT.center.x;
+    const fdz = outZ - TOWN_LAYOUT.center.z;
+    const fDistSq = fdx * fdx + fdz * fdz;
+    if (fDistSq < fMinDist * fMinDist) {
+      collided = true;
+      const fDist = Math.sqrt(fDistSq);
+      if (fDist > 1e-6) {
+        const push = fMinDist - fDist;
+        outX += (fdx / fDist) * push;
+        outZ += (fdz / fDist) * push;
+      } else {
+        outX += fMinDist;
+      }
+    }
+
+    // 4. Cylindrical collision against the Lighthouse tower
     const lh = TOWN_LAYOUT.lighthouse;
     const lhMinDist = lh.radius + r;
     const ldx = outX - lh.x;

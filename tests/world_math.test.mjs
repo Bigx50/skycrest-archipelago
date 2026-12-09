@@ -184,12 +184,36 @@ test('Cresthaven Harbor town layout, walkable pier, path mask, building collisio
   assert.equal(farOcean.type, 'water');
   assert.equal(farOcean.height, SEA_LEVEL);
 
-  // Building & lighthouse collisions push points cleanly outside
+  // Building, stall, fountain & lighthouse collisions push points cleanly outside
   for (const b of TOWN_LAYOUT.buildings) {
     const pushed = resolveTownCollisions(b.x, b.z, 0.7);
     assert.equal(pushed.collided, true, `Center of building ${b.id} must collide`);
     assert.ok(Math.hypot(pushed.x - b.x, pushed.z - b.z) > 1.0);
+
+    // Verify exact Three.js right-handed rotation.y parity at building corner
+    const cosY = Math.cos(b.rotationY || 0);
+    const sinY = Math.sin(b.rotationY || 0);
+    const lx = b.width * 0.44;
+    const lz = b.depth * 0.44;
+    const trueCornerX = b.x + lx * cosY + lz * sinY;
+    const trueCornerZ = b.z - lx * sinY + lz * cosY;
+    const cornerHit = resolveTownCollisions(trueCornerX, trueCornerZ, 0.25);
+    assert.equal(cornerHit.collided, true, `True Three.js rotated corner of ${b.id} must collide`);
   }
+
+  // Market stalls collide cleanly
+  for (const st of TOWN_LAYOUT.stalls) {
+    const stHit = resolveTownCollisions(st.x, st.z, 0.5);
+    assert.equal(stHit.collided, true, `Market stall ${st.id} must collide`);
+  }
+
+  // Plaza stone fountain collides cleanly
+  const fountainHit = resolveTownCollisions(TOWN_LAYOUT.center.x + 1.0, TOWN_LAYOUT.center.z, 0.5);
+  assert.equal(fountainHit.collided, true, 'Plaza fountain must collide');
+  assert.ok(
+    Math.hypot(fountainHit.x - TOWN_LAYOUT.center.x, fountainHit.z - TOWN_LAYOUT.center.z) >= 3.9
+  );
+
   const lh = TOWN_LAYOUT.lighthouse;
   const lhPush = resolveTownCollisions(lh.x + 0.5, lh.z, 0.7);
   assert.equal(lhPush.collided, true, 'Inside lighthouse must collide');
