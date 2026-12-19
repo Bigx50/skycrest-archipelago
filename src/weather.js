@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { WEATHER_PRESETS, SEA_LEVEL, ISLAND_RADIUS } from './terrain_math.js';
+import { createInstancedBillboards, createInstancedPlanes } from './vfx.js';
+import { clamp, lerp, smoothstep, easeInOutSmooth } from './motion.js';
 
 const BLEND_DURATION = 1.4; // seconds for smooth atmospheric transitions
 
@@ -36,19 +38,6 @@ function createSeededRandom(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function smoothstep(edge0, edge1, x) {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
 }
 
 function wrapCoord(val, minBound, span) {
@@ -590,29 +579,23 @@ export function createWeatherSystem(scene, world, renderer) {
   mistGroup.visible = false;
   weatherGroup.add(mistGroup);
 
+  const localMistBatch = createInstancedBillboards({
+    count: LOCAL_MIST_COUNT,
+    map: mistTexture,
+    color: 0xdce7f2,
+    renderOrder: 3,
+    name: 'LocalCoastalMist',
+  });
+  mistGroup.add(localMistBatch.mesh);
+
   const localMistItems = [];
   for (let i = 0; i < LOCAL_MIST_COUNT; i++) {
-    const mat = new THREE.SpriteMaterial({
-      map: mistTexture,
-      color: 0xdce7f2,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      fog: true,
-    });
-    const sprite = new THREE.Sprite(mat);
-    const width = 20 + rand() * 20;
-    const height = 8 + rand() * 7;
-    sprite.scale.set(width, height, 1);
-    sprite.renderOrder = 3;
-    mistGroup.add(sprite);
-
     localMistItems.push({
-      sprite,
-      material: mat,
       x: (rand() - 0.5) * LOCAL_MIST_SPAN,
       baseY: SEA_LEVEL + 2.2 + rand() * 14.5,
       z: (rand() - 0.5) * LOCAL_MIST_SPAN,
+      width: 20 + rand() * 20,
+      height: 8 + rand() * 7,
       speedMul: 0.65 + rand() * 0.75,
       bobPhase: rand() * Math.PI * 2,
       bobAmp: 0.5 + rand() * 1.1,
@@ -622,43 +605,28 @@ export function createWeatherSystem(scene, world, renderer) {
     });
   }
 
-  const shorePlaneGeo = new THREE.PlaneGeometry(1, 1);
-  shorePlaneGeo.rotateX(-Math.PI * 0.5);
+  const shoreMistBatch = createInstancedPlanes({
+    count: SHORE_MIST_COUNT,
+    map: mistTexture,
+    color: 0xd8e6f2,
+    renderOrder: 2,
+    name: 'ShoreCoastalMist',
+  });
+  mistGroup.add(shoreMistBatch.mesh);
 
   const shoreMistItems = [];
   const shoreRadiusBase = (typeof ISLAND_RADIUS === 'number' ? ISLAND_RADIUS : 220) * 0.72;
   for (let i = 0; i < SHORE_MIST_COUNT; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      map: mistTexture,
-      color: 0xd8e6f2,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: true,
-    });
-    const mesh = new THREE.Mesh(shorePlaneGeo, mat);
     const angle = (i / SHORE_MIST_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.25;
     const dist = shoreRadiusBase * (0.72 + rand() * 0.45);
-    const sx = 34 + rand() * 28;
-    const sz = 24 + rand() * 24;
-    mesh.scale.set(sx, 1, sz);
-    mesh.position.set(
-      Math.cos(angle) * dist,
-      SEA_LEVEL + 1.5 + rand() * 4.0,
-      Math.sin(angle) * dist
-    );
-    mesh.rotation.y = rand() * Math.PI * 2;
-    mesh.renderOrder = 2;
-    mistGroup.add(mesh);
-
     shoreMistItems.push({
-      mesh,
-      material: mat,
       angle,
       radius: dist,
+      sx: 34 + rand() * 28,
+      sz: 24 + rand() * 24,
+      rotY: rand() * Math.PI * 2,
       angularSpeed: (rand() < 0.5 ? -1 : 1) * (0.008 + rand() * 0.012),
-      baseY: mesh.position.y,
+      baseY: SEA_LEVEL + 1.5 + rand() * 4.0,
       bobPhase: rand() * Math.PI * 2,
       spinSpeed: (rand() - 0.5) * 0.08,
       opacityScale: 0.18 + rand() * 0.14,
@@ -776,6 +744,26 @@ export function createWeatherSystem(scene, world, renderer) {
   const tmpRainColor = new THREE.Color();
   const tmpRainBase = new THREE.Color(0xd2e6fa);
   const tmpLightningTint = new THREE.Color(0xffffff);
+  const cachedWind = { x: 0, y: 0, z: 0, strength: 0, turbulence: 0 };
+  const cachedBlendedState = {
+    id: 'clear',
+    fogDensityMul: 1,
+    fogColorBlend: 0,
+    fogTint: 0xd8ecff,
+    lightDim: 1,
+    cloudDarken: 0,
+    cloudOpacity: 0.92,
+    rainIntensity: 0,
+    windStrength: 0.18,
+    windDirection: [0.8, 0.6],
+    waveChop: 1,
+    lightningFreq: 0,
+    wetness: 0,
+    ambientAudioGain: 0.15,
+    lightningFlash: 0,
+    mistIntensity: 0,
+    blendProgress: 1,
+  };
 
   function scheduleThunder(delaySec, intensity) {
     for (let i = 0; i < MAX_PENDING_THUNDER; i++) {
@@ -1030,36 +1018,35 @@ export function createWeatherSystem(scene, world, renderer) {
         Math.cos(t * 2.48 - px * 0.031 + py * 0.024) * 0.46);
     const vy = gentleFloat + rainWeight + stormVertical;
 
-    return {
-      x: vx,
-      y: vy,
-      z: vz,
-      strength: Math.hypot(vx, vy, vz),
-      turbulence,
-    };
+    cachedWind.x = vx;
+    cachedWind.y = vy;
+    cachedWind.z = vz;
+    cachedWind.strength = Math.hypot(vx, vy, vz);
+    cachedWind.turbulence = turbulence;
+    return cachedWind;
   }
 
   function getBlendedState() {
     const active = presets[currentIndex];
-    return {
-      id: active ? active.id : 'clear',
-      fogDensityMul: blended.fogDensityMul,
-      fogColorBlend: blended.fogColorBlend,
-      fogTint: blendedFogTint.getHex(),
-      lightDim: blended.lightDim,
-      cloudDarken: blended.cloudDarken,
-      cloudOpacity: blended.cloudOpacity,
-      rainIntensity: blended.rainIntensity,
-      windStrength: blended.windStrength,
-      windDirection: [blended.windDirX, blended.windDirZ],
-      waveChop: blended.waveChop,
-      lightningFreq: blended.lightningFreq,
-      wetness: blended.wetness,
-      ambientAudioGain: blended.ambientAudioGain,
-      lightningFlash,
-      mistIntensity,
-      blendProgress,
-    };
+    cachedBlendedState.id = active ? active.id : 'clear';
+    cachedBlendedState.fogDensityMul = blended.fogDensityMul;
+    cachedBlendedState.fogColorBlend = blended.fogColorBlend;
+    cachedBlendedState.fogTint = blendedFogTint.getHex();
+    cachedBlendedState.lightDim = blended.lightDim;
+    cachedBlendedState.cloudDarken = blended.cloudDarken;
+    cachedBlendedState.cloudOpacity = blended.cloudOpacity;
+    cachedBlendedState.rainIntensity = blended.rainIntensity;
+    cachedBlendedState.windStrength = blended.windStrength;
+    cachedBlendedState.windDirection[0] = blended.windDirX;
+    cachedBlendedState.windDirection[1] = blended.windDirZ;
+    cachedBlendedState.waveChop = blended.waveChop;
+    cachedBlendedState.lightningFreq = blended.lightningFreq;
+    cachedBlendedState.wetness = blended.wetness;
+    cachedBlendedState.ambientAudioGain = blended.ambientAudioGain;
+    cachedBlendedState.lightningFlash = lightningFlash;
+    cachedBlendedState.mistIntensity = mistIntensity;
+    cachedBlendedState.blendProgress = blendProgress;
+    return cachedBlendedState;
   }
 
   // --------------------------------------------------------------------------
@@ -1068,22 +1055,21 @@ export function createWeatherSystem(scene, world, renderer) {
   function updateBlending(safeDt) {
     if (blendProgress < 1.0) {
       blendProgress = Math.min(1.0, blendProgress + safeDt / BLEND_DURATION);
-      const t = blendProgress * blendProgress * (3 - 2 * blendProgress);
+      const eased = easeInOutSmooth(blendProgress);
+      blended.fogDensityMul = lerp(blendFrom.fogDensityMul, blendTo.fogDensityMul, eased);
+      blended.fogColorBlend = lerp(blendFrom.fogColorBlend, blendTo.fogColorBlend, eased);
+      blended.lightDim = lerp(blendFrom.lightDim, blendTo.lightDim, eased);
+      blended.cloudDarken = lerp(blendFrom.cloudDarken, blendTo.cloudDarken, eased);
+      blended.cloudOpacity = lerp(blendFrom.cloudOpacity, blendTo.cloudOpacity, eased);
+      blended.rainIntensity = lerp(blendFrom.rainIntensity, blendTo.rainIntensity, eased);
+      blended.windStrength = lerp(blendFrom.windStrength, blendTo.windStrength, eased);
+      blended.waveChop = lerp(blendFrom.waveChop, blendTo.waveChop, eased);
+      blended.lightningFreq = lerp(blendFrom.lightningFreq, blendTo.lightningFreq, eased);
+      blended.wetness = lerp(blendFrom.wetness, blendTo.wetness, eased);
+      blended.ambientAudioGain = lerp(blendFrom.ambientAudioGain, blendTo.ambientAudioGain, eased);
 
-      blended.fogDensityMul = lerp(blendFrom.fogDensityMul, blendTo.fogDensityMul, t);
-      blended.fogColorBlend = lerp(blendFrom.fogColorBlend, blendTo.fogColorBlend, t);
-      blended.lightDim = lerp(blendFrom.lightDim, blendTo.lightDim, t);
-      blended.cloudDarken = lerp(blendFrom.cloudDarken, blendTo.cloudDarken, t);
-      blended.cloudOpacity = lerp(blendFrom.cloudOpacity, blendTo.cloudOpacity, t);
-      blended.rainIntensity = lerp(blendFrom.rainIntensity, blendTo.rainIntensity, t);
-      blended.windStrength = lerp(blendFrom.windStrength, blendTo.windStrength, t);
-      blended.waveChop = lerp(blendFrom.waveChop, blendTo.waveChop, t);
-      blended.lightningFreq = lerp(blendFrom.lightningFreq, blendTo.lightningFreq, t);
-      blended.wetness = lerp(blendFrom.wetness, blendTo.wetness, t);
-      blended.ambientAudioGain = lerp(blendFrom.ambientAudioGain, blendTo.ambientAudioGain, t);
-
-      const rawDx = lerp(blendFrom.windDirX, blendTo.windDirX, t);
-      const rawDz = lerp(blendFrom.windDirZ, blendTo.windDirZ, t);
+      const rawDx = lerp(blendFrom.windDirX, blendTo.windDirX, eased);
+      const rawDz = lerp(blendFrom.windDirZ, blendTo.windDirZ, eased);
       const dirLen = Math.hypot(rawDx, rawDz);
       if (dirLen > 1e-4) {
         blended.windDirX = rawDx / dirLen;
@@ -1093,7 +1079,7 @@ export function createWeatherSystem(scene, world, renderer) {
         blended.windDirZ = blendTo.windDirZ;
       }
 
-      blendedFogTint.lerpColors(blendFromFogTint, blendToFogTint, t);
+      blendedFogTint.lerpColors(blendFromFogTint, blendToFogTint, eased);
     }
     mistIntensity = computeMistIntensity();
   }
@@ -1182,6 +1168,12 @@ export function createWeatherSystem(scene, world, renderer) {
     if (lightningFlash > 0.005) {
       tmpMistColor.lerp(tmpLightningTint, lightningFlash * 0.42);
     }
+    localMistBatch.material.uniforms.uColor.value.copy(tmpMistColor);
+    shoreMistBatch.material.uniforms.uColor.value.copy(tmpMistColor);
+    if (scene && scene.fog) {
+      localMistBatch.setFog(scene.fog.color, scene.fog.density);
+      shoreMistBatch.setFog(scene.fog.color, scene.fog.density);
+    }
 
     const driftSpeed = 1.2 + blended.windStrength * 5.2;
     const driftX = blended.windDirX * driftSpeed * safeDt;
@@ -1198,7 +1190,6 @@ export function createWeatherSystem(scene, world, renderer) {
         ? Math.max(SEA_LEVEL + 2.0, focusY + m.relY)
         : m.baseY;
       const y = targetY + Math.sin(internalElapsed * 0.42 + m.bobPhase) * m.bobAmp;
-      m.sprite.position.set(m.x, y, m.z);
 
       // Smoothly fade near camera lens and near wrap box edges so mist never pops
       const dxFocus = m.x - focusX;
@@ -1209,9 +1200,17 @@ export function createWeatherSystem(scene, world, renderer) {
       const camDist = Math.hypot(m.x - camX, y - camY, m.z - camZ);
       const nearFade = smoothstep(5.5, 16.0, camDist);
 
-      m.material.color.copy(tmpMistColor);
-      m.material.opacity = m.opacityScale * mistIntensity * edgeFade * nearFade;
+      localMistBatch.setInstance(
+        i,
+        m.x,
+        y,
+        m.z,
+        m.width,
+        m.height,
+        m.opacityScale * mistIntensity * edgeFade * nearFade
+      );
     }
+    localMistBatch.commit();
 
     // Coastal shoreline mist ribbons drifting gently around the island perimeter
     const shoreBoost = clamp(mistIntensity * 1.1, 0, 1);
@@ -1222,15 +1221,23 @@ export function createWeatherSystem(scene, world, renderer) {
       const sz = Math.sin(s.angle) * s.radius;
       const sy = s.baseY + Math.sin(internalElapsed * 0.35 + s.bobPhase) * 0.7;
 
-      s.mesh.position.set(sx, sy, sz);
-      s.mesh.rotation.y += s.spinSpeed * safeDt;
+      s.rotY += s.spinSpeed * safeDt;
 
       const camDist = Math.hypot(sx - camX, sy - camY, sz - camZ);
       const nearFade = smoothstep(6.0, 18.0, camDist);
 
-      s.material.color.copy(tmpMistColor);
-      s.material.opacity = s.opacityScale * shoreBoost * nearFade;
+      shoreMistBatch.setInstance(
+        i,
+        sx,
+        sy,
+        sz,
+        s.sx,
+        s.sz,
+        s.rotY,
+        s.opacityScale * shoreBoost * nearFade
+      );
     }
+    shoreMistBatch.commit();
   }
 
   function updateLightning(safeDt, focusX, focusY, focusZ, camera) {
@@ -1334,13 +1341,8 @@ export function createWeatherSystem(scene, world, renderer) {
     rainGeometry.dispose();
     rainMaterial.dispose();
 
-    shorePlaneGeo.dispose();
-    for (let i = 0; i < localMistItems.length; i++) {
-      localMistItems[i].material.dispose();
-    }
-    for (let i = 0; i < shoreMistItems.length; i++) {
-      shoreMistItems[i].material.dispose();
-    }
+    localMistBatch.dispose();
+    shoreMistBatch.dispose();
     if (mistTexture) {
       mistTexture.dispose();
     }

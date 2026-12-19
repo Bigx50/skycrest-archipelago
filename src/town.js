@@ -5,25 +5,9 @@ import {
   SEA_LEVEL,
   getTerrainHeight,
 } from './terrain_math.js';
+import { createInstancedBillboards } from './vfx.js';
+import { clamp, lerp, dampAngle } from './motion.js';
 
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function wrapAngle(a) {
-  let r = (a + Math.PI) % (Math.PI * 2);
-  if (r < 0) r += Math.PI * 2;
-  return r - Math.PI;
-}
-
-function dampAngle(current, target, lambda, dt) {
-  const diff = wrapAngle(target - current);
-  return current + diff * (1 - Math.exp(-lambda * dt));
-}
 
 function createSeededRng(seed) {
   let a = seed >>> 0;
@@ -276,7 +260,7 @@ export function createTownAndNPCs(scene) {
   });
 
   const smokePuffs = [];
-  const lanternSprites = [];
+  const lanternGlowSlots = [];
   const harborBoats = [];
 
   // -------------------------------------------------------------------------
@@ -286,9 +270,12 @@ export function createTownAndNPCs(scene) {
   const smokeMat = new THREE.MeshBasicMaterial({
     color: 0xeaf0f6,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.34,
     depthWrite: false,
   });
+  let smokeMesh = null;
+  const smokeDummy = new THREE.Object3D();
+  const smokeHidden = new THREE.Matrix4().makeScale(0, 0, 0);
 
   TOWN_LAYOUT.buildings.forEach((b, idx) => {
     const bGroup = new THREE.Group();
@@ -433,21 +420,27 @@ export function createTownAndNPCs(scene) {
       const worldChimY = baseY + chimTop;
 
       for (let p = 0; p < 3; p++) {
-        const puff = new THREE.Mesh(smokeGeo, smokeMat);
-        puff.position.set(worldChimX, worldChimY + p * 1.4, worldChimZ);
-        group.add(puff);
         smokePuffs.push({
-          mesh: puff,
           originX: worldChimX,
           originY: worldChimY,
           originZ: worldChimZ,
-          phase: (p / 3) + idx * 0.27,
+          phase: p / 3 + idx * 0.27,
         });
       }
     }
 
     group.add(bGroup);
   });
+
+  smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, Math.max(1, smokePuffs.length));
+  smokeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  smokeMesh.frustumCulled = false;
+  smokeMesh.name = 'ChimneySmoke';
+  for (let i = 0; i < smokeMesh.count; i++) {
+    smokeMesh.setMatrixAt(i, smokeHidden);
+  }
+  smokeMesh.instanceMatrix.needsUpdate = true;
+  group.add(smokeMesh);
 
   // -------------------------------------------------------------------------
   // 2. Walkable Wooden Harbor Pier + Moored Bobbing Sailboats
@@ -761,22 +754,24 @@ export function createTownAndNPCs(scene) {
     bulb.position.set(0.55, 3.22, 0);
     lGroup.add(bulb);
 
-    const spriteMat = new THREE.SpriteMaterial({
-      map: textures.glow,
-      color: 0xffc978,
-      transparent: true,
-      opacity: 0.18,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+    lanternGlowSlots.push({
+      x: l.x + 0.55,
+      y: ly + 3.22,
+      z: l.z,
     });
-    const sprite = new THREE.Sprite(spriteMat);
-    sprite.position.set(0.55, 3.22, 0);
-    sprite.scale.set(2.8, 2.8, 1);
-    lGroup.add(sprite);
-    lanternSprites.push({ sprite, mat: spriteMat });
 
     group.add(lGroup);
   });
+
+  const lanternGlowBatch = createInstancedBillboards({
+    count: Math.max(1, lanternGlowSlots.length),
+    map: textures.glow,
+    color: 0xffc978,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    name: 'LanternGlows',
+  });
+  group.add(lanternGlowBatch.mesh);
 
   // Two strategic warm PointLights for cozy plaza & pier night illumination (high FPS)
   const plazaLight = new THREE.PointLight(0xffb866, 0.2, 42, 1.4);
@@ -1107,13 +1102,13 @@ export function createTownAndNPCs(scene) {
     windowMat.emissiveIntensity = lerp(0.06, 1.35, nf);
     lanternGlassMat.emissiveIntensity = lerp(0.28, 2.1, nf);
     const spriteOpacity = lerp(0.1, 0.72, nf);
-    for (let i = 0; i < lanternSprites.length; i++) {
-      const ls = lanternSprites[i];
+    for (let i = 0; i < lanternGlowSlots.length; i++) {
+      const ls = lanternGlowSlots[i];
       const flicker = 1.0 + Math.sin(t * 5.2 + i * 1.9) * 0.08;
-      ls.mat.opacity = spriteOpacity * flicker;
       const sc = lerp(2.0, 4.2, nf) * flicker;
-      ls.sprite.scale.set(sc, sc, 1);
+      lanternGlowBatch.setInstance(i, ls.x, ls.y, ls.z, sc, sc, spriteOpacity * flicker);
     }
+    lanternGlowBatch.commit();
     plazaLight.intensity = lerp(0.15, 2.2, nf);
     pierLight.intensity = lerp(0.1, 1.8, nf);
 
@@ -1138,14 +1133,20 @@ export function createTownAndNPCs(scene) {
     for (let i = 0; i < smokePuffs.length; i++) {
       const sp = smokePuffs[i];
       const life = (t * 0.22 + sp.phase) % 1.0;
-      sp.mesh.position.set(
+      const fade = life < 0.12 ? life / 0.12 : life > 0.72 ? (1 - life) / 0.28 : 1;
+      const sc = (0.55 + life * 1.45) * (0.35 + 0.65 * fade);
+      smokeDummy.position.set(
         sp.originX + wx * life * 4.5 + Math.sin(t * 1.6 + i) * 0.22 * life,
         sp.originY + life * 5.2,
         sp.originZ + wz * life * 4.5
       );
-      const sc = 0.55 + life * 1.45;
-      sp.mesh.scale.setScalar(sc);
+      smokeDummy.scale.setScalar(sc);
+      smokeDummy.rotation.set(0, 0, 0);
+      smokeDummy.updateMatrix();
+      smokeMesh.setMatrixAt(i, smokeDummy.matrix);
     }
+    if (smokeMesh) smokeMesh.instanceMatrix.needsUpdate = true;
+    smokeMat.opacity = 0.34;
 
     // Animate NPCs (breathing, gentle wave, smooth turn toward player, errand beacon)
     for (let i = 0; i < npcs.length; i++) {

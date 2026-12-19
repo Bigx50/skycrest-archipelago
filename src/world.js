@@ -10,19 +10,9 @@ import {
   getSkyIslandSurfaceAt,
   getTownPathMask,
 } from './terrain_math.js';
+import { clamp, lerp, smoothstep, easeInOutSmooth, advanceBlend } from './motion.js';
 
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function smoothstep(edge0, edge1, x) {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
+const SKY_BLEND_DURATION = 1.25;
 
 // Deterministic mulberry32 PRNG for world decoration placement
 function createSeededRng(seed) {
@@ -821,6 +811,14 @@ function createSkyIslands(textures) {
     flatShading: true,
   });
 
+  const fragGeo = new THREE.DodecahedronGeometry(1.0, 0);
+  const fragMesh = new THREE.InstancedMesh(fragGeo, rockMat, SKY_ISLANDS.length * 4);
+  fragMesh.castShadow = true;
+  fragMesh.receiveShadow = true;
+  fragMesh.name = 'SkyIslandFragments';
+  const fragDummy = new THREE.Object3D();
+  let fragIdx = 0;
+
   const grassMat = new THREE.MeshStandardMaterial({
     color: 0x7fb456,
     map: textures.grass,
@@ -898,22 +896,21 @@ function createSkyIslands(textures) {
     spireMesh.receiveShadow = true;
     islandGroup.add(spireMesh);
 
-    // 4. Orbiting smaller floating pebble fragments
+    // 4. Orbiting smaller floating pebble fragments (instanced across all sky islands)
     const fragRng = createSeededRng(4100 + idx * 131);
     for (let f = 0; f < 4; f++) {
       const a = (f / 4) * Math.PI * 2 + fragRng() * 0.8;
       const dist = island.radius + 2.8 + fragRng() * 3.8;
-      const fragGeo = new THREE.DodecahedronGeometry(0.9 + fragRng() * 1.2, 0);
-      const frag = new THREE.Mesh(fragGeo, rockMat);
-      frag.position.set(
-        Math.cos(a) * dist,
-        -2.2 - fragRng() * 5.2,
-        Math.sin(a) * dist
+      const fragScale = 0.9 + fragRng() * 1.2;
+      fragDummy.position.set(
+        island.x + Math.cos(a) * dist,
+        island.y - 2.2 - fragRng() * 5.2,
+        island.z + Math.sin(a) * dist
       );
-      frag.scale.set(1.1, 0.72, 0.95);
-      frag.rotation.set(fragRng() * 3, fragRng() * 3, fragRng() * 3);
-      frag.castShadow = true;
-      islandGroup.add(frag);
+      fragDummy.scale.set(fragScale * 1.1, fragScale * 0.72, fragScale * 0.95);
+      fragDummy.rotation.set(fragRng() * 3, fragRng() * 3, fragRng() * 3);
+      fragDummy.updateMatrix();
+      fragMesh.setMatrixAt(fragIdx++, fragDummy.matrix);
     }
 
     // 5. Shimmering sky-waterfall mist ribbon cascading off the island rim
@@ -953,6 +950,9 @@ function createSkyIslands(textures) {
 
     root.add(islandGroup);
   });
+
+  fragMesh.instanceMatrix.needsUpdate = true;
+  root.add(fragMesh);
 
   return { root, rings, waterfalls };
 }
@@ -1069,6 +1069,42 @@ function createPainterlyForest(textures) {
     metalness: 0.02,
     flatShading: true,
   });
+
+  const foliageWind = {
+    uTime: { value: 0 },
+    uWindSway: { value: 0.55 },
+  };
+
+  function applyFoliageWind(mat, cacheKey) {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = foliageWind.uTime;
+      shader.uniforms.uWindSway = foliageWind.uWindSway;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform float uWindSway;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          #else
+            vec3 instOrigin = vec3(0.0);
+          #endif
+          float canopy = max(transformed.y + 0.35, 0.0);
+          float phase = instOrigin.x * 0.17 + instOrigin.z * 0.13;
+          transformed.x += sin(uTime * 1.18 + phase) * uWindSway * canopy * 0.038;
+          transformed.z += cos(uTime * 0.93 + phase * 1.17) * uWindSway * canopy * 0.028;`
+        );
+    };
+  }
+
+  applyFoliageWind(pineLeafMat, 'skycrest-pine-wind-v1');
+  applyFoliageWind(broadleafMat, 'skycrest-broadleaf-wind-v1');
 
   // Sculpted tapered bark trunk
   const trunkGeo = new THREE.CylinderGeometry(0.18, 0.42, 3.6, 6);
@@ -1213,6 +1249,7 @@ function createPainterlyForest(textures) {
   if (broadMesh.instanceColor) broadMesh.instanceColor.needsUpdate = true;
 
   group.add(trunkMesh, pineMesh, broadMesh);
+  group.userData.foliageWind = foliageWind;
   return group;
 }
 
@@ -1338,34 +1375,34 @@ function createClouds() {
   });
 
   const clouds = [];
+  const puffLocals = [];
   const cloudCount = 22;
   const wrapExtent = 540;
 
   for (let i = 0; i < cloudCount; i++) {
-    const cluster = new THREE.Group();
     const x = (rng() - 0.5) * wrapExtent * 2;
     const z = (rng() - 0.5) * wrapExtent * 2;
     const y = 78 + rng() * 58;
-    cluster.position.set(x, y, z);
-
     const puffCount = 3 + Math.floor(rng() * 4);
+    const puffStart = puffLocals.length;
+
     for (let p = 0; p < puffCount; p++) {
-      const puff = new THREE.Mesh(puffGeo, cloudMat);
-      const sx = 8.5 + rng() * 11.5;
-      const sy = 4.2 + rng() * 5.0;
-      const sz = 7.5 + rng() * 10.0;
-      puff.scale.set(sx, sy, sz);
-      puff.position.set(
-        (p - (puffCount - 1) * 0.5) * (6.2 + rng() * 4.5),
-        (rng() - 0.35) * 3.0,
-        (rng() - 0.5) * 7.5
-      );
-      cluster.add(puff);
+      puffLocals.push({
+        ox: (p - (puffCount - 1) * 0.5) * (6.2 + rng() * 4.5),
+        oy: (rng() - 0.35) * 3.0,
+        oz: (rng() - 0.5) * 7.5,
+        sx: 8.5 + rng() * 11.5,
+        sy: 4.2 + rng() * 5.0,
+        sz: 7.5 + rng() * 10.0,
+      });
     }
 
-    root.add(cluster);
     clouds.push({
-      group: cluster,
+      x,
+      y,
+      z,
+      puffStart,
+      puffCount,
       baseSpeed: 2.0 + rng() * 3.2,
       bobPhase: rng() * Math.PI * 2,
       baseY: y,
@@ -1373,7 +1410,35 @@ function createClouds() {
     });
   }
 
-  return { root, clouds, material: cloudMat };
+  const puffMesh = new THREE.InstancedMesh(puffGeo, cloudMat, puffLocals.length);
+  puffMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  puffMesh.frustumCulled = true;
+  puffMesh.name = 'SkycrestCloudPuffs';
+  puffMesh.castShadow = false;
+  puffMesh.receiveShadow = false;
+  root.add(puffMesh);
+
+  const dummy = new THREE.Object3D();
+
+  function syncInstances() {
+    let idx = 0;
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      for (let p = 0; p < c.puffCount; p++) {
+        const local = puffLocals[c.puffStart + p];
+        dummy.position.set(c.x + local.ox, c.y + local.oy, c.z + local.oz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(local.sx, local.sy, local.sz);
+        dummy.updateMatrix();
+        puffMesh.setMatrixAt(idx++, dummy.matrix);
+      }
+    }
+    puffMesh.instanceMatrix.needsUpdate = true;
+    puffMesh.computeBoundingSphere();
+  }
+
+  syncInstances();
+  return { root, clouds, material: cloudMat, puffMesh, syncInstances };
 }
 
 // ---------------------------------------------------------------------------
@@ -1484,13 +1549,93 @@ export function createWorld(scene, renderer) {
   const tmpDeepColor = new THREE.Color();
   let lastFogTintHex = weatherMod.fogTint.getHex();
 
+  function fogDensityForPreset(preset) {
+    return preset.id === 'starlight' ? 0.00175 : preset.id === 'golden-sunset' ? 0.0016 : 0.00142;
+  }
+
+  function nightBaseForPreset(preset) {
+    return preset.id === 'starlight' ? 1.0 : preset.id === 'golden-sunset' ? 0.62 : 0.0;
+  }
+
+  function makeSkySnapshot(preset) {
+    return {
+      skyTop: new THREE.Color(preset.skyTop),
+      skyHorizon: new THREE.Color(preset.skyHorizon),
+      skyBottom: new THREE.Color(preset.skyBottom),
+      fogColor: new THREE.Color(preset.fogColor),
+      sunColor: new THREE.Color(preset.sunColor),
+      sunPosition: new THREE.Vector3(...preset.sunPosition),
+      hemiSky: new THREE.Color(preset.hemiSky),
+      hemiGround: new THREE.Color(preset.hemiGround),
+      ambientColor: new THREE.Color(preset.ambientColor),
+      waterColor: new THREE.Color(preset.waterColor),
+      waterDeepColor: new THREE.Color(preset.waterDeepColor),
+      cloudColor: new THREE.Color(preset.cloudColor),
+      starOpacity: preset.starOpacity,
+      sunIntensity: preset.sunIntensity,
+      hemiIntensity: preset.hemiIntensity,
+      ambientIntensity: preset.ambientIntensity,
+      exposure: preset.exposure,
+      fogDensity: fogDensityForPreset(preset),
+      nightBase: nightBaseForPreset(preset),
+    };
+  }
+
+  function copySkySnapshot(dst, src) {
+    dst.skyTop.copy(src.skyTop);
+    dst.skyHorizon.copy(src.skyHorizon);
+    dst.skyBottom.copy(src.skyBottom);
+    dst.fogColor.copy(src.fogColor);
+    dst.sunColor.copy(src.sunColor);
+    dst.sunPosition.copy(src.sunPosition);
+    dst.hemiSky.copy(src.hemiSky);
+    dst.hemiGround.copy(src.hemiGround);
+    dst.ambientColor.copy(src.ambientColor);
+    dst.waterColor.copy(src.waterColor);
+    dst.waterDeepColor.copy(src.waterDeepColor);
+    dst.cloudColor.copy(src.cloudColor);
+    dst.starOpacity = src.starOpacity;
+    dst.sunIntensity = src.sunIntensity;
+    dst.hemiIntensity = src.hemiIntensity;
+    dst.ambientIntensity = src.ambientIntensity;
+    dst.exposure = src.exposure;
+    dst.fogDensity = src.fogDensity;
+    dst.nightBase = src.nightBase;
+  }
+
+  function lerpSkySnapshot(dst, a, b, t) {
+    dst.skyTop.copy(a.skyTop).lerp(b.skyTop, t);
+    dst.skyHorizon.copy(a.skyHorizon).lerp(b.skyHorizon, t);
+    dst.skyBottom.copy(a.skyBottom).lerp(b.skyBottom, t);
+    dst.fogColor.copy(a.fogColor).lerp(b.fogColor, t);
+    dst.sunColor.copy(a.sunColor).lerp(b.sunColor, t);
+    dst.sunPosition.copy(a.sunPosition).lerp(b.sunPosition, t);
+    dst.hemiSky.copy(a.hemiSky).lerp(b.hemiSky, t);
+    dst.hemiGround.copy(a.hemiGround).lerp(b.hemiGround, t);
+    dst.ambientColor.copy(a.ambientColor).lerp(b.ambientColor, t);
+    dst.waterColor.copy(a.waterColor).lerp(b.waterColor, t);
+    dst.waterDeepColor.copy(a.waterDeepColor).lerp(b.waterDeepColor, t);
+    dst.cloudColor.copy(a.cloudColor).lerp(b.cloudColor, t);
+    dst.starOpacity = lerp(a.starOpacity, b.starOpacity, t);
+    dst.sunIntensity = lerp(a.sunIntensity, b.sunIntensity, t);
+    dst.hemiIntensity = lerp(a.hemiIntensity, b.hemiIntensity, t);
+    dst.ambientIntensity = lerp(a.ambientIntensity, b.ambientIntensity, t);
+    dst.exposure = lerp(a.exposure, b.exposure, t);
+    dst.fogDensity = lerp(a.fogDensity, b.fogDensity, t);
+    dst.nightBase = lerp(a.nightBase, b.nightBase, t);
+  }
+
+  const skyFrom = makeSkySnapshot(SKY_PRESETS[0]);
+  const skyTo = makeSkySnapshot(SKY_PRESETS[0]);
+  const skyLive = makeSkySnapshot(SKY_PRESETS[0]);
+  let skyBlendProgress = 1;
+
   function recomputeAtmosphere() {
-    const preset = SKY_PRESETS[presetIndex];
-    const baseFogDensity =
-      preset.id === 'starlight' ? 0.00175 : preset.id === 'golden-sunset' ? 0.0016 : 0.00142;
+    const live = skyLive;
+    const baseFogDensity = live.fogDensity;
 
     // Fog color & exponential density
-    tmpFogColor.setHex(preset.fogColor);
+    tmpFogColor.copy(live.fogColor);
     if (weatherMod.fogColorBlend > 0.001) {
       tmpFogColor.lerp(weatherMod.fogTint, clamp(weatherMod.fogColorBlend, 0, 0.92));
     }
@@ -1501,17 +1646,17 @@ export function createWorld(scene, renderer) {
     fog.density = baseFogDensity * clamp(weatherMod.fogDensityMul, 0.7, 4.5);
 
     // Sky Dome
-    sky.uniforms.uTopColor.value.setHex(preset.skyTop);
-    tmpHorizonColor.setHex(preset.skyHorizon);
+    sky.uniforms.uTopColor.value.copy(live.skyTop);
+    tmpHorizonColor.copy(live.skyHorizon);
     if (weatherMod.fogColorBlend > 0.001) {
       tmpHorizonColor.lerp(weatherMod.fogTint, clamp(weatherMod.fogColorBlend * 0.65, 0, 0.75));
     }
     sky.uniforms.uHorizonColor.value.copy(tmpHorizonColor);
-    sky.uniforms.uBottomColor.value.setHex(preset.skyBottom);
-    sky.uniforms.uSunColor.value.setHex(preset.sunColor);
-    sunDir.set(...preset.sunPosition).normalize();
+    sky.uniforms.uBottomColor.value.copy(live.skyBottom);
+    sky.uniforms.uSunColor.value.copy(live.sunColor);
+    sunDir.copy(live.sunPosition).normalize();
     sky.uniforms.uSunDir.value.copy(sunDir);
-    sky.uniforms.uStarOpacity.value = preset.starOpacity;
+    sky.uniforms.uStarOpacity.value = live.starOpacity;
     sky.uniforms.uOvercast.value = clamp(
       weatherMod.cloudDarken * 0.85 + weatherMod.fogColorBlend * 0.35,
       0,
@@ -1523,32 +1668,32 @@ export function createWorld(scene, renderer) {
     // Lights (dimmed in rain/fog/storm, briefly boosted during lightning)
     const dim = clamp(weatherMod.lightDim, 0.25, 1.15);
     const flashBoost = weatherMod.lightningFlash * 1.45;
-    sunLight.color.setHex(preset.sunColor);
-    sunLight.intensity = preset.sunIntensity * dim + flashBoost;
-    sunLight.position.set(...preset.sunPosition);
+    sunLight.color.copy(live.sunColor);
+    sunLight.intensity = live.sunIntensity * dim + flashBoost;
+    sunLight.position.copy(live.sunPosition);
 
-    hemiLight.color.setHex(preset.hemiSky);
-    hemiLight.groundColor.setHex(preset.hemiGround);
-    hemiLight.intensity = preset.hemiIntensity * lerp(1.0, dim, 0.55) + flashBoost * 0.45;
+    hemiLight.color.copy(live.hemiSky);
+    hemiLight.groundColor.copy(live.hemiGround);
+    hemiLight.intensity = live.hemiIntensity * lerp(1.0, dim, 0.55) + flashBoost * 0.45;
 
-    ambientLight.color.setHex(preset.ambientColor);
-    ambientLight.intensity = preset.ambientIntensity * lerp(1.0, dim, 0.35) + flashBoost * 0.3;
+    ambientLight.color.copy(live.ambientColor);
+    ambientLight.intensity = live.ambientIntensity * lerp(1.0, dim, 0.35) + flashBoost * 0.3;
 
     // Terrain shader uniforms
     mainIsland.uniforms.uWetness.value = clamp(weatherMod.wetness, 0, 1);
     mainIsland.uniforms.uSunDir.value.copy(sunDir);
-    mainIsland.uniforms.uSunColor.value.setHex(preset.sunColor);
+    mainIsland.uniforms.uSunColor.value.copy(live.sunColor);
 
     // Ocean shader uniforms
-    tmpWaterColor.setHex(preset.waterColor);
-    tmpDeepColor.setHex(preset.waterDeepColor);
+    tmpWaterColor.copy(live.waterColor);
+    tmpDeepColor.copy(live.waterDeepColor);
     if (weatherMod.cloudDarken > 0.01) {
       tmpWaterColor.lerp(tmpStormCloud, weatherMod.cloudDarken * 0.45);
       tmpDeepColor.lerp(tmpStormCloud, weatherMod.cloudDarken * 0.35);
     }
     ocean.uniforms.uWaterColor.value.copy(tmpWaterColor);
     ocean.uniforms.uDeepColor.value.copy(tmpDeepColor);
-    ocean.uniforms.uSunColor.value.setHex(preset.sunColor);
+    ocean.uniforms.uSunColor.value.copy(live.sunColor);
     ocean.uniforms.uSunDir.value.copy(sunDir);
     ocean.uniforms.uSkyHorizon.value.copy(tmpHorizonColor);
     ocean.uniforms.uFogColor.value.copy(tmpFogColor);
@@ -1557,7 +1702,7 @@ export function createWorld(scene, renderer) {
     ocean.uniforms.uLightningFlash.value = weatherMod.lightningFlash;
 
     // Clouds
-    tmpCloudColor.setHex(preset.cloudColor);
+    tmpCloudColor.copy(live.cloudColor);
     if (weatherMod.cloudDarken > 0.005) {
       tmpCloudColor.lerp(tmpStormCloud, clamp(weatherMod.cloudDarken * 0.88, 0, 0.88));
     }
@@ -1570,7 +1715,7 @@ export function createWorld(scene, renderer) {
     // Renderer tone mapping exposure
     if (renderer) {
       renderer.toneMappingExposure =
-        preset.exposure * lerp(1.0, 0.92, weatherMod.cloudDarken) + weatherMod.lightningFlash * 0.22;
+        live.exposure * lerp(1.0, 0.92, weatherMod.cloudDarken) + weatherMod.lightningFlash * 0.22;
     }
   }
 
@@ -1590,7 +1735,15 @@ export function createWorld(scene, renderer) {
   }
 
   function setSkyPreset(indexOrName) {
-    presetIndex = resolvePresetIndex(indexOrName);
+    const nextIndex = resolvePresetIndex(indexOrName);
+    if (nextIndex === presetIndex && skyBlendProgress >= 1) {
+      recomputeAtmosphere();
+      return SKY_PRESETS[presetIndex];
+    }
+    copySkySnapshot(skyFrom, skyLive);
+    copySkySnapshot(skyTo, makeSkySnapshot(SKY_PRESETS[nextIndex]));
+    presetIndex = nextIndex;
+    skyBlendProgress = 0;
     recomputeAtmosphere();
     return SKY_PRESETS[presetIndex];
   }
@@ -1646,11 +1799,8 @@ export function createWorld(scene, renderer) {
   }
 
   function getNightFactor() {
-    const preset = SKY_PRESETS[presetIndex];
-    const base =
-      preset.id === 'starlight' ? 1.0 : preset.id === 'golden-sunset' ? 0.62 : 0.0;
     const stormGlow = clamp(weatherMod.cloudDarken * 0.45 + (weatherMod.fogColorBlend > 0.5 ? 0.2 : 0), 0, 0.55);
-    return clamp(Math.max(base, stormGlow), 0, 1);
+    return clamp(Math.max(skyLive.nightBase, stormGlow), 0, 1);
   }
 
   function update(dt, elapsedTime, focusPos) {
@@ -1660,6 +1810,17 @@ export function createWorld(scene, renderer) {
     sky.uniforms.uTime.value = t;
     ocean.uniforms.uTime.value = t;
 
+    if (skyBlendProgress < 1) {
+      skyBlendProgress = advanceBlend(skyBlendProgress, safeDt, SKY_BLEND_DURATION);
+      lerpSkySnapshot(skyLive, skyFrom, skyTo, easeInOutSmooth(skyBlendProgress));
+      recomputeAtmosphere();
+    }
+
+    if (forest.userData.foliageWind) {
+      forest.userData.foliageWind.uTime.value = t;
+      forest.userData.foliageWind.uWindSway.value = 0.42 + weatherMod.cloudDarken * 0.85 + weatherMod.waveChop * 0.12;
+    }
+
     if (focusPos) {
       sky.mesh.position.set(focusPos.x, 0, focusPos.z);
     }
@@ -1668,12 +1829,13 @@ export function createWorld(scene, renderer) {
     const speedMul = 1.0 + weatherMod.cloudDarken * 1.6;
     for (let i = 0; i < cloudSystem.clouds.length; i++) {
       const c = cloudSystem.clouds[i];
-      c.group.position.x += c.baseSpeed * speedMul * safeDt;
-      c.group.position.z += c.baseSpeed * 0.22 * speedMul * safeDt;
-      if (c.group.position.x > c.wrapExtent) c.group.position.x = -c.wrapExtent;
-      if (c.group.position.z > c.wrapExtent) c.group.position.z = -c.wrapExtent;
-      c.group.position.y = c.baseY + Math.sin(t * 0.35 + c.bobPhase) * 1.4;
+      c.x += c.baseSpeed * speedMul * safeDt;
+      c.z += c.baseSpeed * 0.22 * speedMul * safeDt;
+      if (c.x > c.wrapExtent) c.x = -c.wrapExtent;
+      if (c.z > c.wrapExtent) c.z = -c.wrapExtent;
+      c.y = c.baseY + Math.sin(t * 0.35 + c.bobPhase) * 1.4;
     }
+    cloudSystem.syncInstances();
 
     // Animate sky-island levitation rings & mist waterfalls
     for (let i = 0; i < skyIslands.rings.length; i++) {

@@ -82,51 +82,39 @@ export function createWildlifeSystem(scene) {
   const beakGeo = new THREE.ConeGeometry(0.055, 0.22, 5);
   beakGeo.rotateX(Math.PI / 2);
 
+  const birdBodyMesh = new THREE.InstancedMesh(bodyGeo, birdBodyMat, 20);
+  const birdBeakMesh = new THREE.InstancedMesh(beakGeo, beakMat, 20);
+  const birdTailMesh = new THREE.InstancedMesh(tailGeo, birdTipMat, 20);
+  const birdWingMesh = new THREE.InstancedMesh(wingGeo, birdWingMat, 40);
+  const birdTipMesh = new THREE.InstancedMesh(tipGeo, birdTipMat, 40);
+  birdBodyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  birdBeakMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  birdTailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  birdWingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  birdTipMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  birdBodyMesh.frustumCulled = true;
+  birdBeakMesh.frustumCulled = true;
+  birdTailMesh.frustumCulled = true;
+  birdWingMesh.frustumCulled = true;
+  birdTipMesh.frustumCulled = true;
+  group.add(birdBodyMesh, birdBeakMesh, birdTailMesh, birdWingMesh, birdTipMesh);
+
+  const birdRootDummy = new THREE.Object3D();
+  const birdPartDummy = new THREE.Object3D();
+  const birdRootMat = new THREE.Matrix4();
+  const birdPartMat = new THREE.Matrix4();
+  const birdLeftPivotMat = new THREE.Matrix4();
+  const birdRightPivotMat = new THREE.Matrix4();
+
   for (let i = 0; i < 20; i++) {
     const flock = birdCenters[i % birdCenters.length];
-    const birdRoot = new THREE.Group();
-
-    const body = new THREE.Mesh(bodyGeo, birdBodyMat);
-    birdRoot.add(body);
-
-    const beak = new THREE.Mesh(beakGeo, beakMat);
-    beak.position.set(0, 0.02, 0.42);
-    birdRoot.add(beak);
-
-    const tail = new THREE.Mesh(tailGeo, birdTipMat);
-    tail.position.set(0, 0.01, -0.44);
-    birdRoot.add(tail);
-
-    const leftWingPivot = new THREE.Group();
-    leftWingPivot.position.set(-0.1, 0.04, 0.02);
-    const lw = new THREE.Mesh(wingGeo, birdWingMat);
-    lw.position.x = -0.38;
-    const ltip = new THREE.Mesh(tipGeo, birdTipMat);
-    ltip.position.set(-0.88, 0, -0.02);
-    leftWingPivot.add(lw, ltip);
-
-    const rightWingPivot = new THREE.Group();
-    rightWingPivot.position.set(0.1, 0.04, 0.02);
-    const rw = new THREE.Mesh(wingGeo, birdWingMat);
-    rw.position.x = 0.38;
-    const rtip = new THREE.Mesh(tipGeo, birdTipMat);
-    rtip.position.set(0.88, 0, -0.02);
-    rightWingPivot.add(rw, rtip);
-
-    birdRoot.add(leftWingPivot, rightWingPivot);
-    const sc = 0.88 + rng() * 0.42;
-    birdRoot.scale.setScalar(sc);
-    group.add(birdRoot);
-
     const startAngle = rng() * Math.PI * 2;
     const orbitR = flock.r * (0.55 + rng() * 0.65);
     birds.push({
-      group: birdRoot,
-      leftWing: leftWingPivot,
-      rightWing: rightWingPivot,
       flock,
       angle: startAngle,
       orbitR,
+      scale: 0.88 + rng() * 0.42,
       angSpeed: (0.22 + rng() * 0.16) * (i % 2 === 0 ? 1 : -1),
       altOffset: (rng() - 0.5) * 9,
       flapPhase: rng() * Math.PI * 2,
@@ -134,6 +122,9 @@ export function createWildlifeSystem(scene) {
       avoidTimer: 0,
       avoidDirX: 0,
       avoidDirZ: 0,
+      yaw: 0,
+      bank: 0,
+      flap: 0,
       pos: new THREE.Vector3(
         flock.x + Math.cos(startAngle) * orbitR,
         flock.y,
@@ -141,6 +132,76 @@ export function createWildlifeSystem(scene) {
       ),
       prevPos: new THREE.Vector3(),
     });
+  }
+
+  function writeBirdPart(mesh, index, lx, ly, lz, rx, ry, rz) {
+    birdPartDummy.position.set(lx, ly, lz);
+    birdPartDummy.rotation.set(rx, ry, rz);
+    birdPartDummy.scale.set(1, 1, 1);
+    birdPartDummy.updateMatrix();
+    birdPartMat.multiplyMatrices(birdRootMat, birdPartDummy.matrix);
+    mesh.setMatrixAt(index, birdPartMat);
+  }
+
+  function syncBirdInstances() {
+    for (let i = 0; i < birds.length; i++) {
+      const b = birds[i];
+      birdRootDummy.position.copy(b.pos);
+      birdRootDummy.rotation.set(0, b.yaw, b.bank);
+      birdRootDummy.scale.setScalar(b.scale);
+      birdRootDummy.updateMatrix();
+      birdRootMat.copy(birdRootDummy.matrix);
+
+      writeBirdPart(birdBodyMesh, i, 0, 0, 0, 0, 0, 0);
+      writeBirdPart(birdBeakMesh, i, 0, 0.02, 0.42, 0, 0, 0);
+      writeBirdPart(birdTailMesh, i, 0, 0.01, -0.44, 0, 0, 0);
+
+      const leftWingIndex = i * 2;
+      const rightWingIndex = i * 2 + 1;
+      birdPartDummy.position.set(-0.1, 0.04, 0.02);
+      birdPartDummy.rotation.set(0, 0, b.flap);
+      birdPartDummy.updateMatrix();
+      birdLeftPivotMat.copy(birdPartDummy.matrix);
+      birdPartDummy.position.set(0.1, 0.04, 0.02);
+      birdPartDummy.rotation.set(0, 0, -b.flap);
+      birdPartDummy.updateMatrix();
+      birdRightPivotMat.copy(birdPartDummy.matrix);
+
+      birdPartDummy.position.set(-0.38, 0, 0);
+      birdPartDummy.rotation.set(0, 0, 0);
+      birdPartDummy.updateMatrix();
+      birdPartMat.multiplyMatrices(birdLeftPivotMat, birdPartDummy.matrix);
+      birdPartMat.premultiply(birdRootMat);
+      birdWingMesh.setMatrixAt(leftWingIndex, birdPartMat);
+
+      birdPartDummy.position.set(-0.88, 0, -0.02);
+      birdPartDummy.updateMatrix();
+      birdPartMat.multiplyMatrices(birdLeftPivotMat, birdPartDummy.matrix);
+      birdPartMat.premultiply(birdRootMat);
+      birdTipMesh.setMatrixAt(leftWingIndex, birdPartMat);
+
+      birdPartDummy.position.set(0.38, 0, 0);
+      birdPartDummy.updateMatrix();
+      birdPartMat.multiplyMatrices(birdRightPivotMat, birdPartDummy.matrix);
+      birdPartMat.premultiply(birdRootMat);
+      birdWingMesh.setMatrixAt(rightWingIndex, birdPartMat);
+
+      birdPartDummy.position.set(0.88, 0, -0.02);
+      birdPartDummy.updateMatrix();
+      birdPartMat.multiplyMatrices(birdRightPivotMat, birdPartDummy.matrix);
+      birdPartMat.premultiply(birdRootMat);
+      birdTipMesh.setMatrixAt(rightWingIndex, birdPartMat);
+    }
+    birdBodyMesh.instanceMatrix.needsUpdate = true;
+    birdBeakMesh.instanceMatrix.needsUpdate = true;
+    birdTailMesh.instanceMatrix.needsUpdate = true;
+    birdWingMesh.instanceMatrix.needsUpdate = true;
+    birdTipMesh.instanceMatrix.needsUpdate = true;
+    birdBodyMesh.computeBoundingSphere();
+    birdBeakMesh.computeBoundingSphere();
+    birdTailMesh.computeBoundingSphere();
+    birdWingMesh.computeBoundingSphere();
+    birdTipMesh.computeBoundingSphere();
   }
 
   // -------------------------------------------------------------------------
@@ -202,21 +263,26 @@ export function createWildlifeSystem(scene) {
     { x: TOWN_LAYOUT.pier.x + 28, z: TOWN_LAYOUT.pier.zEnd + 22, r: 24 },
   ];
 
+  const rayCoreGeo = new THREE.BoxGeometry(0.95, 0.18, 1.5);
+  const rayBellyGeo = new THREE.BoxGeometry(0.86, 0.1, 1.35);
+  const rayTailGeo = new THREE.CylinderGeometry(0.03, 0.07, 1.9, 5);
+  const rayWingGeo = new THREE.ConeGeometry(1.05, 1.7, 3);
+
   for (let i = 0; i < 5; i++) {
     const rc = rayCenters[i % rayCenters.length];
     const rayGroup = new THREE.Group();
 
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.18, 1.5), rayMat);
-    const belly = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.1, 1.35), rayBellyMat);
+    const core = new THREE.Mesh(rayCoreGeo, rayMat);
+    const belly = new THREE.Mesh(rayBellyGeo, rayBellyMat);
     belly.position.y = -0.07;
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.07, 1.9, 5), rayMat);
+    const tail = new THREE.Mesh(rayTailGeo, rayMat);
     tail.rotation.x = Math.PI / 2;
     tail.position.z = -1.65;
     rayGroup.add(core, belly, tail);
 
     const lwPivot = new THREE.Group();
     lwPivot.position.set(-0.42, 0, 0.05);
-    const lwMesh = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.7, 3), rayMat);
+    const lwMesh = new THREE.Mesh(rayWingGeo, rayMat);
     lwMesh.rotation.z = Math.PI / 2;
     lwMesh.scale.set(0.14, 1.0, 0.95);
     lwMesh.position.x = -0.85;
@@ -224,7 +290,7 @@ export function createWildlifeSystem(scene) {
 
     const rwPivot = new THREE.Group();
     rwPivot.position.set(0.42, 0, 0.05);
-    const rwMesh = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.7, 3), rayMat);
+    const rwMesh = new THREE.Mesh(rayWingGeo, rayMat);
     rwMesh.rotation.z = -Math.PI / 2;
     rwMesh.scale.set(0.14, 1.0, 0.95);
     rwMesh.position.x = 0.85;
@@ -284,17 +350,22 @@ export function createWildlifeSystem(scene) {
     s.mat.opacity = 0.78;
   }
 
+  const dolphinTorsoGeo = new THREE.CapsuleGeometry(0.32, 1.35, 5, 8);
+  const dolphinSnoutGeo = new THREE.ConeGeometry(0.18, 0.65, 6);
+  const dolphinDorsalGeo = new THREE.ConeGeometry(0.16, 0.55, 4);
+  const dolphinFlukeGeo = new THREE.BoxGeometry(0.95, 0.08, 0.35);
+
   for (let i = 0; i < 4; i++) {
     const dGroup = new THREE.Group();
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 1.35, 5, 8), dolphinMat);
+    const torso = new THREE.Mesh(dolphinTorsoGeo, dolphinMat);
     torso.rotation.x = Math.PI / 2;
-    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.65, 6), dolphinMat);
+    const snout = new THREE.Mesh(dolphinSnoutGeo, dolphinMat);
     snout.rotation.x = Math.PI / 2;
     snout.position.set(0, -0.04, 1.05);
-    const dorsal = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 4), dolphinMat);
+    const dorsal = new THREE.Mesh(dolphinDorsalGeo, dolphinMat);
     dorsal.position.set(0, 0.42, -0.05);
     dorsal.rotation.x = -0.35;
-    const fluke = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.35), dolphinMat);
+    const fluke = new THREE.Mesh(dolphinFlukeGeo, dolphinMat);
     fluke.position.set(0, 0, -1.15);
     dGroup.add(torso, snout, dorsal, fluke);
     group.add(dGroup);
@@ -349,34 +420,41 @@ export function createWildlifeSystem(scene) {
   const foxFurMat = new THREE.MeshStandardMaterial({ color: 0xd1652c, roughness: 0.82 });
   const foxWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf7efe4, roughness: 0.85 });
   const foxDarkMat = new THREE.MeshStandardMaterial({ color: 0x2c2420, roughness: 0.85 });
+  const foxBodyGeo = new THREE.BoxGeometry(0.44, 0.36, 0.88);
+  const foxHeadGeo = new THREE.BoxGeometry(0.34, 0.3, 0.38);
+  const foxSnoutGeo = new THREE.ConeGeometry(0.12, 0.28, 5);
+  const foxTailGeo = new THREE.CapsuleGeometry(0.11, 0.45, 4, 6);
+  const foxTailTipGeo = new THREE.SphereGeometry(0.11, 6, 6);
+  const foxEarGeo = new THREE.ConeGeometry(0.08, 0.18, 4);
+  const foxLegGeo = new THREE.BoxGeometry(0.1, 0.32, 0.1);
 
   for (let i = 0; i < 6; i++) {
     const spot = findSafeLandSpot(3.4, 21.0, i < 3 ? 6 : null, i < 3 ? 98 : null, 58);
     const fGroup = new THREE.Group();
     fGroup.position.set(spot.x, spot.y, spot.z);
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.36, 0.88), foxFurMat);
+    const body = new THREE.Mesh(foxBodyGeo, foxFurMat);
     body.position.y = 0.44;
     body.castShadow = true;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.38), foxFurMat);
+    const head = new THREE.Mesh(foxHeadGeo, foxFurMat);
     head.position.set(0, 0.62, 0.5);
-    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.28, 5), foxWhiteMat);
+    const snout = new THREE.Mesh(foxSnoutGeo, foxWhiteMat);
     snout.rotation.x = Math.PI / 2;
     snout.position.set(0, 0.56, 0.78);
-    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.45, 4, 6), foxFurMat);
+    const tail = new THREE.Mesh(foxTailGeo, foxFurMat);
     tail.rotation.x = -0.95;
     tail.position.set(0, 0.52, -0.62);
-    const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), foxWhiteMat);
+    const tailTip = new THREE.Mesh(foxTailTipGeo, foxWhiteMat);
     tailTip.position.set(0, 0.66, -0.84);
 
     for (const ex of [-0.11, 0.11]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.18, 4), foxDarkMat);
+      const ear = new THREE.Mesh(foxEarGeo, foxDarkMat);
       ear.position.set(ex, 0.84, 0.46);
       fGroup.add(ear);
     }
     for (const lx of [-0.14, 0.14]) {
       for (const lz of [-0.28, 0.28]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.32, 0.1), foxDarkMat);
+        const leg = new THREE.Mesh(foxLegGeo, foxDarkMat);
         leg.position.set(lx, 0.16, lz);
         fGroup.add(leg);
       }
@@ -404,27 +482,31 @@ export function createWildlifeSystem(scene) {
   // Meadow Rabbits (8)
   const rabbits = [];
   const rabbitColors = [0xe8dfd1, 0xb89674, 0xd8c3a8, 0x8e735b];
+  const rabbitMats = rabbitColors.map(
+    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.86 })
+  );
+  const rabbitBodyGeo = new THREE.SphereGeometry(0.24, 8, 7);
+  const rabbitHeadGeo = new THREE.SphereGeometry(0.16, 8, 7);
+  const rabbitTailGeo = new THREE.SphereGeometry(0.09, 6, 6);
+  const rabbitEarGeo = new THREE.CapsuleGeometry(0.035, 0.22, 3, 5);
   for (let i = 0; i < 8; i++) {
     const spot = findSafeLandSpot(2.8, 16.0, 22, 108, 48);
     const rGroup = new THREE.Group();
     rGroup.position.set(spot.x, spot.y, spot.z);
 
-    const rMat = new THREE.MeshStandardMaterial({
-      color: rabbitColors[i % rabbitColors.length],
-      roughness: 0.86,
-    });
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 7), rMat);
+    const rMat = rabbitMats[i % rabbitMats.length];
+    const body = new THREE.Mesh(rabbitBodyGeo, rMat);
     body.scale.set(0.95, 0.88, 1.25);
     body.position.y = 0.22;
     body.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 7), rMat);
+    const head = new THREE.Mesh(rabbitHeadGeo, rMat);
     head.position.set(0, 0.36, 0.24);
-    const cottonTail = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), foxWhiteMat);
+    const cottonTail = new THREE.Mesh(rabbitTailGeo, foxWhiteMat);
     cottonTail.position.set(0, 0.22, -0.28);
     rGroup.add(body, head, cottonTail);
 
     for (const ex of [-0.06, 0.06]) {
-      const ear = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 0.22, 3, 5), rMat);
+      const ear = new THREE.Mesh(rabbitEarGeo, rMat);
       ear.position.set(ex, 0.56, 0.2);
       ear.rotation.x = -0.18;
       rGroup.add(ear);
@@ -453,18 +535,20 @@ export function createWildlifeSystem(scene) {
     roughness: 0.58,
     metalness: 0.1,
   });
+  const crabShellGeo = new THREE.SphereGeometry(0.22, 8, 6);
+  const crabClawGeo = new THREE.SphereGeometry(0.085, 6, 5);
   for (let i = 0; i < 10; i++) {
     const spot = findSafeLandSpot(0.25, 2.0, TOWN_LAYOUT.pier.x, TOWN_LAYOUT.pier.zStart + 2, 70);
     const cGroup = new THREE.Group();
     cGroup.position.set(spot.x, spot.y, spot.z);
 
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), crabMat);
+    const shell = new THREE.Mesh(crabShellGeo, crabMat);
     shell.scale.set(1.25, 0.55, 0.95);
     shell.position.y = 0.14;
     cGroup.add(shell);
 
     for (const side of [-1, 1]) {
-      const claw = new THREE.Mesh(new THREE.SphereGeometry(0.085, 6, 5), crabMat);
+      const claw = new THREE.Mesh(crabClawGeo, crabMat);
       claw.position.set(side * 0.24, 0.18, 0.18);
       cGroup.add(claw);
     }
@@ -490,6 +574,9 @@ export function createWildlifeSystem(scene) {
   // Reusable temporaries for zero-allocation update loop
   const dummy = new THREE.Object3D();
   let lastNearbySpecies = null;
+  const cachedSpottedSpecies = [];
+  let lastSpottedSize = -1;
+  syncBirdInstances();
 
   function markSpotted(speciesName, dist, threshold) {
     if (dist < threshold) {
@@ -544,21 +631,19 @@ export function createWildlifeSystem(scene) {
       b.pos.x = lerp(b.pos.x, tx, 1 - Math.exp(-3.2 * safeDt));
       b.pos.y = lerp(b.pos.y, ty, 1 - Math.exp(-2.8 * safeDt));
       b.pos.z = lerp(b.pos.z, tz, 1 - Math.exp(-3.2 * safeDt));
-      b.group.position.copy(b.pos);
 
       const vx = b.pos.x - b.prevPos.x;
       const vz = b.pos.z - b.prevPos.z;
       if (Math.hypot(vx, vz) > 0.001) {
-        b.group.rotation.y = Math.atan2(vx, vz);
-        b.group.rotation.z = (b.angSpeed > 0 ? -0.22 : 0.22) + (b.avoidTimer > 0 ? 0.32 : 0);
+        b.yaw = Math.atan2(vx, vz);
+        b.bank = (b.angSpeed > 0 ? -0.22 : 0.22) + (b.avoidTimer > 0 ? 0.32 : 0);
       }
 
       // Alternate active flapping with serene gliding
       const flapEnv = b.avoidTimer > 0 ? 1.0 : Math.sin(t * 0.7 + b.flapPhase) > -0.25 ? 1.0 : 0.18;
-      const flap = Math.sin(t * b.flapSpeed + b.flapPhase) * 0.62 * flapEnv;
-      b.leftWing.rotation.z = flap;
-      b.rightWing.rotation.z = -flap;
+      b.flap = Math.sin(t * b.flapSpeed + b.flapPhase) * 0.62 * flapEnv;
     }
+    syncBirdInstances();
 
     // 2. Update Schooling Fish
     for (let i = 0; i < fishList.length; i++) {
@@ -821,9 +906,14 @@ export function createWildlifeSystem(scene) {
         markSpotted('Seabirds', birds[i].pos.distanceTo(playerPos), 28);
       }
     }
+    if (spottedSet.size !== lastSpottedSize) {
+      cachedSpottedSpecies.length = 0;
+      spottedSet.forEach((name) => cachedSpottedSpecies.push(name));
+      lastSpottedSize = spottedSet.size;
+    }
     return {
       counts: cachedCounts,
-      spottedSpecies: Array.from(spottedSet),
+      spottedSpecies: cachedSpottedSpecies,
       totalSpotted: spottedSet.size,
       nearbySpecies: lastNearbySpecies,
     };

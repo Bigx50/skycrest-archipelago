@@ -24,4 +24,4 @@ jobs:
           done
 
       - name: Run world math unit tests
-        run: node --test tests/world_math.test.mjs
+        run: node --test tests/world_math.test.mjs tests/motion.test.mjs
