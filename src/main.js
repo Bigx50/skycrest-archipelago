@@ -684,6 +684,9 @@ function init() {
     wildlife,
     player,
     gameplay,
+    scene,
+    renderer,
+    camera,
     setSkyPreset,
     cycleSkyPreset,
     setWeather,
@@ -691,6 +694,17 @@ function init() {
     toggleCameraMode,
     openDialogueFor,
     closeDialogue,
+    getPerf() {
+      const info = renderer.info;
+      return {
+        calls: info.render.calls,
+        triangles: info.render.triangles,
+        points: info.render.points,
+        lines: info.render.lines,
+        geometries: info.memory.geometries,
+        textures: info.memory.textures,
+      };
+    },
     getStatus() {
       const pState = player.getState();
       const preset = world.getCurrentPreset();
@@ -734,10 +748,11 @@ function init() {
   let lastBoosting = false;
   let lastNearestName = '';
   let lastNearestDist = '';
+  let compassDeg = 0;
 
   const camForward = new THREE.Vector3();
 
-  function updateHUD(pState, wildlifeSummary) {
+  function updateHUD(pState, wildlifeSummary, dt) {
     // Location pill
     const locText = pState.currentIsland || 'Open Skies';
     if (locText !== lastLocation) {
@@ -816,7 +831,11 @@ function init() {
         const forwardDot = fx * tx + fz * tz;
         const rightDot = -fz * tx + fx * tz;
         const deg = (Math.atan2(rightDot, forwardDot) * 180) / Math.PI;
-        elCompassArrow.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        let delta = deg - compassDeg;
+        delta = ((delta + 180) % 360 + 360) % 360 - 180;
+        const follow = 1 - Math.exp(-14 * Math.max(dt || 0.016, 0.0001));
+        compassDeg += delta * follow;
+        elCompassArrow.style.transform = `rotate(${compassDeg.toFixed(1)}deg)`;
         elCompassArrow.style.opacity = '1';
       }
     } else {
@@ -929,7 +948,7 @@ function init() {
       hudSlowAccum = 0;
       wildlifeSummary = wildlife.getSummary(pState.position);
     }
-    updateHUD(pState, wildlifeSummary);
+    updateHUD(pState, wildlifeSummary, dt);
 
     // 11. Render frame
     renderer.render(scene, camera);

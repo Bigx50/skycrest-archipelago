@@ -668,103 +668,132 @@ export function createGameplay(scene) {
     });
   });
 
-  // Active sparkle collection burst effects
-  const bursts = [];
+  // Pooled sparkle collection bursts — reuse geometry/materials instead of allocating per pickup
+  const BURST_POOL = 3;
+  const BURST_PARTICLES = 42;
+  const burstPool = [];
+  const burstColor = new THREE.Color();
+  const burstBright = new THREE.Color();
+  const burstWhite = new THREE.Color(0xffffff);
 
-  function spawnCollectionBurst(x, y, z, hexColor) {
-    const color = new THREE.Color(hexColor);
-    const brightColor = color.clone().lerp(new THREE.Color(0xffffff), 0.55);
-
-    const particleCount = 42;
-    const positions = new Float32Array(particleCount * 3);
-    const velocities = new Float32Array(particleCount * 3);
-    const colors = new Float32Array(particleCount * 3);
-
-    for (let i = 0; i < particleCount; i++) {
-      const i3 = i * 3;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const speed = 2.6 + Math.random() * 5.8;
-
-      positions[i3] = x + (Math.random() - 0.5) * 0.6;
-      positions[i3 + 1] = y + (Math.random() - 0.5) * 0.6;
-      positions[i3 + 2] = z + (Math.random() - 0.5) * 0.6;
-
-      velocities[i3] = Math.sin(phi) * Math.cos(theta) * speed;
-      velocities[i3 + 1] = Math.abs(Math.cos(phi)) * speed * 0.9 + 3.2 + Math.random() * 2.5;
-      velocities[i3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-
-      const c = i % 3 === 0 ? brightColor : color;
-      colors[i3] = c.r;
-      colors[i3 + 1] = c.g;
-      colors[i3 + 2] = c.b;
-    }
-
+  for (let s = 0; s < BURST_POOL; s++) {
+    const positions = new Float32Array(BURST_PARTICLES * 3);
+    const velocities = new Float32Array(BURST_PARTICLES * 3);
+    const colors = new Float32Array(BURST_PARTICLES * 3);
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    const colAttr = new THREE.BufferAttribute(colors, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    colAttr.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('position', posAttr);
+    geometry.setAttribute('color', colAttr);
 
     const pointsMat = new THREE.PointsMaterial({
       size: 0.78,
       map: sparkleTexture || undefined,
       vertexColors: true,
       transparent: true,
-      opacity: 1.0,
+      opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
     });
     const points = new THREE.Points(geometry, pointsMat);
+    points.visible = false;
     rootGroup.add(points);
 
-    // Expanding luminous shockwave ring
     const waveGeo = new THREE.TorusGeometry(0.65, 0.06, 8, 40);
     const waveMat = new THREE.MeshBasicMaterial({
-      color: brightColor,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const waveMesh = new THREE.Mesh(waveGeo, waveMat);
-    waveMesh.position.set(x, y, z);
     waveMesh.rotation.x = Math.PI * 0.5;
+    waveMesh.visible = false;
     rootGroup.add(waveMesh);
 
-    bursts.push({
+    burstPool.push({
+      active: false,
       points,
       geometry,
       pointsMat,
       waveMesh,
-      waveGeo,
       waveMat,
+      positions,
       velocities,
+      colors,
       age: 0,
       duration: 1.45,
+      originY: 0,
     });
   }
 
+  function spawnCollectionBurst(x, y, z, hexColor) {
+    let slot = burstPool.find((b) => !b.active);
+    if (!slot) slot = burstPool[0];
+
+    burstColor.setHex(hexColor);
+    burstBright.copy(burstColor).lerp(burstWhite, 0.55);
+
+    for (let i = 0; i < BURST_PARTICLES; i++) {
+      const i3 = i * 3;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const speed = 2.6 + Math.random() * 5.8;
+
+      slot.positions[i3] = x + (Math.random() - 0.5) * 0.6;
+      slot.positions[i3 + 1] = y + (Math.random() - 0.5) * 0.6;
+      slot.positions[i3 + 2] = z + (Math.random() - 0.5) * 0.6;
+
+      slot.velocities[i3] = Math.sin(phi) * Math.cos(theta) * speed;
+      slot.velocities[i3 + 1] = Math.abs(Math.cos(phi)) * speed * 0.9 + 3.2 + Math.random() * 2.5;
+      slot.velocities[i3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+
+      const c = i % 3 === 0 ? burstBright : burstColor;
+      slot.colors[i3] = c.r;
+      slot.colors[i3 + 1] = c.g;
+      slot.colors[i3 + 2] = c.b;
+    }
+
+    slot.geometry.getAttribute('position').needsUpdate = true;
+    slot.geometry.getAttribute('color').needsUpdate = true;
+    slot.points.visible = true;
+    slot.pointsMat.opacity = 1;
+    slot.pointsMat.size = 0.78;
+    slot.waveMesh.visible = true;
+    slot.waveMesh.position.set(x, y, z);
+    slot.waveMesh.scale.set(1, 1, 1);
+    slot.waveMat.color.copy(burstBright);
+    slot.waveMat.opacity = 0.9;
+    slot.originY = y;
+    slot.age = 0;
+    slot.active = true;
+  }
+
   function updateBursts(dt) {
-    for (let i = bursts.length - 1; i >= 0; i--) {
-      const b = bursts[i];
+    for (let i = 0; i < burstPool.length; i++) {
+      const b = burstPool[i];
+      if (!b.active) continue;
       b.age += dt;
       const t = Math.min(1, b.age / b.duration);
 
-      const posAttr = b.geometry.getAttribute('position');
-      const arr = posAttr.array;
+      const arr = b.positions;
       const vels = b.velocities;
       const drag = Math.exp(-2.1 * dt);
 
       for (let p = 0; p < arr.length; p += 3) {
         vels[p] *= drag;
-        vels[p + 1] = vels[p + 1] * drag + 1.6 * dt; // buoyant rising shimmer
+        vels[p + 1] = vels[p + 1] * drag + 1.6 * dt;
         vels[p + 2] *= drag;
 
         arr[p] += vels[p] * dt;
         arr[p + 1] += vels[p + 1] * dt;
         arr[p + 2] += vels[p + 2] * dt;
       }
-      posAttr.needsUpdate = true;
+      b.geometry.getAttribute('position').needsUpdate = true;
 
       b.pointsMat.opacity = Math.pow(1 - t, 1.45);
       b.pointsMat.size = 0.78 * (1 + t * 0.45);
@@ -775,13 +804,11 @@ export function createGameplay(scene) {
       b.waveMat.opacity = Math.max(0, (1 - t * 1.35) * 0.85);
 
       if (b.age >= b.duration) {
-        rootGroup.remove(b.points);
-        rootGroup.remove(b.waveMesh);
-        b.geometry.dispose();
-        b.pointsMat.dispose();
-        b.waveGeo.dispose();
-        b.waveMat.dispose();
-        bursts.splice(i, 1);
+        b.active = false;
+        b.points.visible = false;
+        b.waveMesh.visible = false;
+        b.pointsMat.opacity = 0;
+        b.waveMat.opacity = 0;
       }
     }
   }

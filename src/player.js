@@ -576,27 +576,39 @@ function createWingtipTrailPool(scene) {
   trailGroup.name = 'SkycrestWingtipTrails';
 
   const geo = new THREE.SphereGeometry(0.14, 6, 6);
-  const nodes = [];
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 1,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, POOL_SIZE);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 4;
+  trailGroup.add(mesh);
 
+  const nodes = [];
+  const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+  const colorBoost = new THREE.Color(0x64dfdf);
+  const colorGlide = new THREE.Color(0xeaf6ff);
+  const tmpColor = new THREE.Color();
   for (let i = 0; i < POOL_SIZE; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.visible = false;
-    trailGroup.add(mesh);
+    mesh.setMatrixAt(i, hiddenMatrix);
+    mesh.setColorAt(i, colorGlide);
     nodes.push({
-      mesh,
-      mat,
+      x: 0,
+      y: 0,
+      z: 0,
       life: 0,
       maxLife: 0.45,
       baseScale: 1,
+      boosting: false,
     });
   }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 
   if (scene) {
     scene.add(trailGroup);
@@ -605,20 +617,20 @@ function createWingtipTrailPool(scene) {
   let cursor = 0;
   let emitAccum = 0;
   const tmpWorldPos = new THREE.Vector3();
+  const dummy = new THREE.Object3D();
 
   function spawnAt(object3D, isBoosting) {
     object3D.getWorldPosition(tmpWorldPos);
     const node = nodes[cursor];
     cursor = (cursor + 1) % POOL_SIZE;
 
-    node.mesh.position.copy(tmpWorldPos);
-    node.mesh.visible = true;
+    node.x = tmpWorldPos.x;
+    node.y = tmpWorldPos.y;
+    node.z = tmpWorldPos.z;
     node.maxLife = isBoosting ? 0.52 : 0.36;
     node.life = node.maxLife;
     node.baseScale = isBoosting ? 1.45 : 0.72;
-    node.mat.color.setHex(isBoosting ? 0x64dfdf : 0xeaf6ff);
-    node.mat.opacity = isBoosting ? 0.75 : 0.28;
-    node.mesh.scale.setScalar(node.baseScale);
+    node.boosting = isBoosting;
   }
 
   function update(dt, active, isBoosting, leftSource, rightSource) {
@@ -636,28 +648,38 @@ function createWingtipTrailPool(scene) {
 
     for (let i = 0; i < POOL_SIZE; i++) {
       const node = nodes[i];
-      if (node.life <= 0) continue;
+      if (node.life <= 0) {
+        mesh.setMatrixAt(i, hiddenMatrix);
+        continue;
+      }
       node.life -= dt;
       if (node.life <= 0) {
         node.life = 0;
-        node.mesh.visible = false;
-        node.mat.opacity = 0;
+        mesh.setMatrixAt(i, hiddenMatrix);
         continue;
       }
       const t = node.life / node.maxLife;
       const scale = node.baseScale * (0.35 + 0.65 * t);
-      node.mesh.scale.set(scale, scale, scale);
-      node.mat.opacity = t * t * (node.baseScale > 1.0 ? 0.72 : 0.26);
+      dummy.position.set(node.x, node.y, node.z);
+      dummy.scale.setScalar(scale);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      const fade = t * t * (node.boosting ? 0.72 : 0.26);
+      tmpColor.copy(node.boosting ? colorBoost : colorGlide).multiplyScalar(0.35 + fade);
+      mesh.setColorAt(i, tmpColor);
     }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
   function clear() {
     emitAccum = 0;
     for (let i = 0; i < POOL_SIZE; i++) {
       nodes[i].life = 0;
-      nodes[i].mesh.visible = false;
-      nodes[i].mat.opacity = 0;
+      mesh.setMatrixAt(i, hiddenMatrix);
     }
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   function dispose() {
@@ -665,9 +687,7 @@ function createWingtipTrailPool(scene) {
       scene.remove(trailGroup);
     }
     geo.dispose();
-    for (let i = 0; i < POOL_SIZE; i++) {
-      nodes[i].mat.dispose();
-    }
+    mat.dispose();
   }
 
   return { update, clear, dispose };
@@ -767,20 +787,25 @@ function createLandingDustPool(scene) {
   const dustGroup = new THREE.Group();
   dustGroup.name = 'SkycrestLandingDust';
   const geo = new THREE.IcosahedronGeometry(0.24, 0);
-  const puffs = [];
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xe6dcc8,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+  });
+  const mesh = new THREE.InstancedMesh(geo, mat, COUNT);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  dustGroup.add(mesh);
 
+  const puffs = [];
+  const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+  const dummy = new THREE.Object3D();
   for (let i = 0; i < COUNT; i++) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xe6dcc8,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.visible = false;
-    dustGroup.add(mesh);
-    puffs.push({ mesh, mat, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.42 });
+    mesh.setMatrixAt(i, hiddenMatrix);
+    puffs.push({ x: 0, y: 0, z: 0, scale: 1, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.42 });
   }
+  mesh.instanceMatrix.needsUpdate = true;
 
   if (scene) scene.add(dustGroup);
 
@@ -790,40 +815,52 @@ function createLandingDustPool(scene) {
       const p = puffs[i];
       const ang = (i / COUNT) * Math.PI * 2 + (i % 2) * 0.22;
       const spd = (2.4 + (i % 3) * 0.9) * s;
-      p.mesh.position.set(x + Math.cos(ang) * 0.25, y + 0.14, z + Math.sin(ang) * 0.25);
-      p.mesh.scale.setScalar(0.55 * s);
-      p.mesh.visible = true;
+      p.x = x + Math.cos(ang) * 0.25;
+      p.y = y + 0.14;
+      p.z = z + Math.sin(ang) * 0.25;
+      p.scale = 0.55 * s;
       p.vx = Math.cos(ang) * spd;
       p.vy = (0.9 + (i % 2) * 0.6) * s;
       p.vz = Math.sin(ang) * spd;
       p.maxLife = 0.36 + (i % 3) * 0.06;
       p.life = p.maxLife;
-      p.mat.opacity = 0.62;
     }
   }
 
   function update(dt) {
     for (let i = 0; i < COUNT; i++) {
       const p = puffs[i];
-      if (p.life <= 0) continue;
+      if (p.life <= 0) {
+        mesh.setMatrixAt(i, hiddenMatrix);
+        continue;
+      }
       p.life = Math.max(0, p.life - dt);
       const t = 1 - p.life / p.maxLife;
-      p.mesh.position.x += p.vx * dt;
-      p.mesh.position.y += p.vy * dt;
-      p.mesh.position.z += p.vz * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
       p.vx *= 1 - Math.min(1, dt * 4.5);
       p.vz *= 1 - Math.min(1, dt * 4.5);
       p.vy = Math.max(0, p.vy - 2.4 * dt);
-      p.mesh.scale.setScalar(0.6 + t * 1.45);
-      p.mat.opacity = (1 - t) * 0.52;
-      if (p.life <= 0) p.mesh.visible = false;
+      p.scale = (0.6 + t * 1.45) * (0.35 + 0.65 * (1 - t));
+      if (p.life <= 0) {
+        mesh.setMatrixAt(i, hiddenMatrix);
+        continue;
+      }
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.setScalar(p.scale);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
     }
+    mesh.instanceMatrix.needsUpdate = true;
+    mat.opacity = 0.52;
   }
 
   function dispose() {
     if (scene && dustGroup.parent === scene) scene.remove(dustGroup);
     geo.dispose();
-    for (let i = 0; i < COUNT; i++) puffs[i].mat.dispose();
+    mat.dispose();
   }
 
   return { emit, update, dispose };
@@ -1764,13 +1801,15 @@ export function createPlayerController(scene, camera, domElement) {
     } else {
       // Idle or jump pose
       const jumpLeg = isGrounded ? 0 : clamp(velocity.y * 0.03, -0.45, 0.35);
+      const idleBreath = isGrounded ? Math.sin(t * 2.05) * 0.018 : 0;
+      const idleSway = isGrounded ? Math.sin(t * 1.35) * 0.025 : 0;
       rig.leftLeg.rotation.x = damp(rig.leftLeg.rotation.x, jumpLeg, 10, dt);
       rig.rightLeg.rotation.x = damp(rig.rightLeg.rotation.x, -jumpLeg * 0.5, 10, dt);
-      rig.leftArm.rotation.x = damp(rig.leftArm.rotation.x, isGrounded ? 0 : 0.45, 10, dt);
-      rig.rightArm.rotation.x = damp(rig.rightArm.rotation.x, isGrounded ? 0 : 0.45, 10, dt);
-      rig.leftArm.rotation.z = damp(rig.leftArm.rotation.z, isGrounded ? 0.08 : 0.32, 10, dt);
-      rig.rightArm.rotation.z = damp(rig.rightArm.rotation.z, isGrounded ? -0.08 : -0.32, 10, dt);
-      rig.bodyRoot.position.y = damp(rig.bodyRoot.position.y, 0, 10, dt);
+      rig.leftArm.rotation.x = damp(rig.leftArm.rotation.x, isGrounded ? idleSway * 0.4 : 0.45, 10, dt);
+      rig.rightArm.rotation.x = damp(rig.rightArm.rotation.x, isGrounded ? -idleSway * 0.4 : 0.45, 10, dt);
+      rig.leftArm.rotation.z = damp(rig.leftArm.rotation.z, isGrounded ? 0.08 + idleSway : 0.32, 10, dt);
+      rig.rightArm.rotation.z = damp(rig.rightArm.rotation.z, isGrounded ? -0.08 - idleSway : -0.32, 10, dt);
+      rig.bodyRoot.position.y = damp(rig.bodyRoot.position.y, idleBreath, 10, dt);
       rig.bodyRoot.rotation.x = damp(rig.bodyRoot.rotation.x, 0, 10, dt);
     }
 
@@ -1788,7 +1827,7 @@ export function createPlayerController(scene, camera, domElement) {
     rig.coreMat.emissiveIntensity = isBoosting ? 2.4 : 0.35 + energyFrac * 0.9;
     rig.coreMat.color.setHex(energyFrac < 0.2 ? 0xff7b54 : 0x72efdd);
 
-    const flicker = 0.86 + Math.sin(t * 42.0) * 0.14;
+    const flicker = 0.88 + Math.sin(t * 18.0) * 0.08 + Math.sin(t * 31.0) * 0.04;
     const wingExhaustScale = boostVisual * deployAmount;
     rig.exhaustOuterMat.opacity = clamp(boostVisual * 0.62 * flicker, 0, 0.75);
     rig.exhaustInnerMat.opacity = clamp(boostVisual * 0.9 * flicker, 0, 0.95);
@@ -1931,25 +1970,46 @@ export function createPlayerController(scene, camera, domElement) {
     updateCamera(safeDt);
   }
 
+  const cachedState = {
+    position: { x: 0, y: 0, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    speed: 0,
+    altitude: 0,
+    isGrounded: true,
+    isGliding: false,
+    isBoosting: false,
+    boostEnergy: BOOST_MAX,
+    cameraMode: 'follow',
+    currentIsland: 'Skycrest Main Island',
+    supportType: 'terrain',
+    isLandingImpact: false,
+    landingImpactStrength: 0,
+    maxAltitudeReached: 0,
+    visitedSkyIslands: visitedSkyIslandsArray,
+    visitedLighthouse: false,
+  };
+
   function getState() {
-    return {
-      position: { x: position.x, y: position.y, z: position.z },
-      velocity: { x: velocity.x, y: velocity.y, z: velocity.z },
-      speed: Math.hypot(velocity.x, velocity.y, velocity.z),
-      altitude: position.y - SEA_LEVEL,
-      isGrounded,
-      isGliding,
-      isBoosting,
-      boostEnergy,
-      cameraMode,
-      currentIsland,
-      supportType: currentSupportType,
-      isLandingImpact: landingSquash > 0.08,
-      landingImpactStrength: landingSquash,
-      maxAltitudeReached,
-      visitedSkyIslands: visitedSkyIslandsArray,
-      visitedLighthouse,
-    };
+    cachedState.position.x = position.x;
+    cachedState.position.y = position.y;
+    cachedState.position.z = position.z;
+    cachedState.velocity.x = velocity.x;
+    cachedState.velocity.y = velocity.y;
+    cachedState.velocity.z = velocity.z;
+    cachedState.speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+    cachedState.altitude = position.y - SEA_LEVEL;
+    cachedState.isGrounded = isGrounded;
+    cachedState.isGliding = isGliding;
+    cachedState.isBoosting = isBoosting;
+    cachedState.boostEnergy = boostEnergy;
+    cachedState.cameraMode = cameraMode;
+    cachedState.currentIsland = currentIsland;
+    cachedState.supportType = currentSupportType;
+    cachedState.isLandingImpact = landingSquash > 0.08;
+    cachedState.landingImpactStrength = landingSquash;
+    cachedState.maxAltitudeReached = maxAltitudeReached;
+    cachedState.visitedLighthouse = visitedLighthouse;
+    return cachedState;
   }
 
   function dispose() {
