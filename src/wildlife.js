@@ -44,6 +44,7 @@ export function createWildlifeSystem(scene) {
   group.name = 'SkycrestWildlife';
 
   const spottedSet = new Set();
+  const spottedSpeciesArray = [];
 
   // -------------------------------------------------------------------------
   // 1. Flocking Seabirds (20 articulated gulls / terns)
@@ -574,13 +575,14 @@ export function createWildlifeSystem(scene) {
   // Reusable temporaries for zero-allocation update loop
   const dummy = new THREE.Object3D();
   let lastNearbySpecies = null;
-  const cachedSpottedSpecies = [];
-  let lastSpottedSize = -1;
   syncBirdInstances();
 
   function markSpotted(speciesName, dist, threshold) {
     if (dist < threshold) {
-      spottedSet.add(speciesName);
+      if (!spottedSet.has(speciesName)) {
+        spottedSet.add(speciesName);
+        spottedSpeciesArray.push(speciesName);
+      }
       if (dist < threshold * 0.85) {
         lastNearbySpecies = speciesName;
       }
@@ -906,14 +908,9 @@ export function createWildlifeSystem(scene) {
         markSpotted('Seabirds', birds[i].pos.distanceTo(playerPos), 28);
       }
     }
-    if (spottedSet.size !== lastSpottedSize) {
-      cachedSpottedSpecies.length = 0;
-      spottedSet.forEach((name) => cachedSpottedSpecies.push(name));
-      lastSpottedSize = spottedSet.size;
-    }
     return {
       counts: cachedCounts,
-      spottedSpecies: cachedSpottedSpecies,
+      spottedSpecies: spottedSpeciesArray,
       totalSpotted: spottedSet.size,
       nearbySpecies: lastNearbySpecies,
     };

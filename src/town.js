@@ -1005,7 +1005,7 @@ export function createTownAndNPCs(scene) {
 
     if (target && !target.collected) {
       const locLabel = target.location === 'sky' ? 'floating high above the clouds' : 'on the main island';
-      return `Crystal Tip: "${target.name}" shines ${locLabel} — follow your compass indicator to claim it.`;
+      return `"${target.name}" shines ${locLabel} — follow your compass indicator to claim it.`;
     }
 
     const remaining = crystals.filter((c) => !c.collected);
@@ -1013,7 +1013,7 @@ export function createTownAndNPCs(scene) {
       return 'Every Skycrest crystal has been awakened! The entire archipelago is singing.';
     }
     const next = remaining[0];
-    return `Crystal Tip: ${remaining.length} crystal${remaining.length === 1 ? '' : 's'} left — try searching near "${next.name}".`;
+    return `${remaining.length} crystal${remaining.length === 1 ? '' : 's'} left — try searching near "${next.name}".`;
   }
 
   function getNearbyNPC(playerPos) {
@@ -1039,14 +1039,17 @@ export function createTownAndNPCs(scene) {
     return best;
   }
 
-  function getDialoguePayload(npcId, context) {
+  function getDialoguePayload(npcId, context, advance = true) {
     const entry = npcs.find((n) => n.def.id === npcId);
     if (!entry) return null;
 
     const def = entry.def;
     const lines = Array.isArray(def.lines) && def.lines.length > 0 ? def.lines : [def.greeting];
-    const body = lines[entry.dialogueIndex % lines.length];
-    entry.dialogueIndex = (entry.dialogueIndex + 1) % lines.length;
+    const lineIdx = advance ? entry.dialogueIndex : (entry.dialogueIndex - 1 + lines.length) % lines.length;
+    const body = lines[lineIdx % lines.length];
+    if (advance) {
+      entry.dialogueIndex = (entry.dialogueIndex + 1) % lines.length;
+    }
 
     const weatherId = context?.weatherId || 'clear';
     const weatherRemark =

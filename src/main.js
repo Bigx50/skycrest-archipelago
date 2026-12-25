@@ -471,7 +471,7 @@ function init() {
 
     const updatedContext = buildContext();
     syncErrandsUI(town.getErrandsSummary(updatedContext));
-    const refreshed = town.getDialoguePayload(activeDialogueNpcId, updatedContext);
+    const refreshed = town.getDialoguePayload(activeDialogueNpcId, updatedContext, false);
     if (refreshed) {
       renderDialoguePayload(refreshed);
     }
@@ -495,7 +495,7 @@ function init() {
     gameplay.playWeatherChime(weather.getWeatherIndex());
     syncWeatherUI(wPreset);
     if (activeDialogueNpcId !== null) {
-      const updated = town.getDialoguePayload(activeDialogueNpcId, buildContext());
+      const updated = town.getDialoguePayload(activeDialogueNpcId, buildContext(), false);
       if (updated?.weatherRemark) {
         elDlgWeatherRemark.textContent = updated.weatherRemark;
         elDlgWeatherChip.style.display = '';
@@ -508,7 +508,7 @@ function init() {
     const wPreset = weather.setWeather(idxOrName);
     syncWeatherUI(wPreset);
     if (activeDialogueNpcId !== null) {
-      const updated = town.getDialoguePayload(activeDialogueNpcId, buildContext());
+      const updated = town.getDialoguePayload(activeDialogueNpcId, buildContext(), false);
       if (updated?.weatherRemark) {
         elDlgWeatherRemark.textContent = updated.weatherRemark;
         elDlgWeatherChip.style.display = '';
@@ -609,24 +609,28 @@ function init() {
   window.addEventListener('pointerdown', onFirstInteract, { passive: true });
   window.addEventListener('keydown', onFirstInteract, { passive: true });
 
-  // Keyboard shortcuts (short debounce prevents double-firing under slow frames)
-  let lastToggleKeyTime = 0;
+  // Keyboard shortcuts (per-key debounce prevents double-firing under slow frames without blocking different keys)
+  const lastKeyTimes = Object.create(null);
+  function canFireKey(code, now, cooldownMs = 120) {
+    const prev = lastKeyTimes[code] || 0;
+    if (now - prev < cooldownMs) return false;
+    lastKeyTimes[code] = now;
+    return true;
+  }
+
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     if (isEditableTarget(event.target)) return;
 
     const now = performance.now();
     if (event.code === 'KeyT') {
-      if (now - lastToggleKeyTime < 120) return;
-      lastToggleKeyTime = now;
+      if (!canFireKey('KeyT', now)) return;
       cycleSkyPreset();
     } else if (event.code === 'KeyG') {
-      if (now - lastToggleKeyTime < 120) return;
-      lastToggleKeyTime = now;
+      if (!canFireKey('KeyG', now)) return;
       cycleWeather();
     } else if (event.code === 'KeyE') {
-      if (now - lastToggleKeyTime < 120) return;
-      lastToggleKeyTime = now;
+      if (!canFireKey('KeyE', now)) return;
       if (activeDialogueNpcId !== null) {
         closeDialogue();
       } else {
