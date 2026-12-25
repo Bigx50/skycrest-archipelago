@@ -44,6 +44,7 @@ export function createWildlifeSystem(scene) {
   group.name = 'SkycrestWildlife';
 
   const spottedSet = new Set();
+  const spottedSpeciesArray = [];
 
   // -------------------------------------------------------------------------
   // 1. Flocking Seabirds (20 articulated gulls / terns)
@@ -493,7 +494,10 @@ export function createWildlifeSystem(scene) {
 
   function markSpotted(speciesName, dist, threshold) {
     if (dist < threshold) {
-      spottedSet.add(speciesName);
+      if (!spottedSet.has(speciesName)) {
+        spottedSet.add(speciesName);
+        spottedSpeciesArray.push(speciesName);
+      }
       if (dist < threshold * 0.85) {
         lastNearbySpecies = speciesName;
       }
@@ -823,7 +827,7 @@ export function createWildlifeSystem(scene) {
     }
     return {
       counts: cachedCounts,
-      spottedSpecies: Array.from(spottedSet),
+      spottedSpecies: spottedSpeciesArray,
       totalSpotted: spottedSet.size,
       nearbySpecies: lastNearbySpecies,
     };

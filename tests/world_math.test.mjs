@@ -233,14 +233,30 @@ test('Interactive NPCs (6) and Crystals (8) placement integrity', () => {
     assert.ok(npc.weatherLines && npc.weatherLines.clear && npc.weatherLines.thunderstorm);
     if (npc.errandId) errandCount++;
 
-    const col = resolveTownCollisions(npc.x, npc.z, 0.45);
-    assert.equal(col.collided, false, `NPC ${npc.id} must not overlap a building`);
+    const col = resolveTownCollisions(npc.x, npc.z, 0.72);
+    assert.equal(col.collided, false, `NPC ${npc.id} must have >= 0.72u clearance from colliders`);
 
     const pierHit = getTownStructureSurfaceAt(npc.x, npc.z);
     const expectedY = pierHit ? pierHit.height : getTerrainHeight(npc.x, npc.z);
     assert.ok(Math.abs(npc.y - expectedY) < 0.2, `NPC ${npc.id} y=${npc.y} should sit on surface ${expectedY}`);
   }
   assert.equal(errandCount, 3, 'Expected exactly 3 errand-giving NPCs');
+
+  // Verify spawn overlook is walkable (not a vertical cliff)
+  const spawnNormal = getTerrainNormal(SPAWN_POINT.x, SPAWN_POINT.z);
+  assert.ok(spawnNormal.y > 0.8, `SPAWN_POINT slope should be walkable, got normal.y=${spawnNormal.y}`);
+
+  // Verify buildings do not overlap each other
+  const buildings = TOWN_LAYOUT.buildings;
+  for (let i = 0; i < buildings.length; i++) {
+    for (let j = i + 1; j < buildings.length; j++) {
+      const a = buildings[i];
+      const b = buildings[j];
+      const dist = Math.hypot(a.x - b.x, a.z - b.z);
+      const minCenterDist = Math.hypot(a.width, a.depth) * 0.5 + Math.hypot(b.width, b.depth) * 0.5;
+      assert.ok(dist >= minCenterDist, `Buildings ${a.id} and ${b.id} are too close (${dist.toFixed(2)})`);
+    }
+  }
 
   // 8 well-separated crystals covering main island + all 4 sky islands
   const crystals = getCrystalLocations();

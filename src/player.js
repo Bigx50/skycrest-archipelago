@@ -1075,6 +1075,7 @@ export function createPlayerController(scene, camera, domElement) {
     manualStowLock = false;
 
     const support = getSupportSurface(position.x, position.z, position.y, STEP_UP_HEIGHT);
+    currentSupportType = support.type;
     if (support.type === 'sky' || support.type === 'pier' || support.type === 'terrain') {
       position.y = support.height;
       currentIsland = getZoneNameAt(
